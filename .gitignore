@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+platformio.ini.bak
+__pycache__/
+.superpowers/

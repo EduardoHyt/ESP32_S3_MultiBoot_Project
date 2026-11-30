@@ -1,0 +1,44 @@
+#ifndef PINOUT_CONFIG_H
+#define PINOUT_CONFIG_H
+
+// ==========================================
+// ESP32-S3 N16R8 UNIFIED HARDWARE PINOUT
+// ==========================================
+
+// --- Shared SPI Bus (TFT + Touch + SD + RF) ---
+// Nota: Use resistores pull-up de 10k Ohm nos pinos CS para evitar conflito no boot
+#define PIN_SPI_MOSI     11
+#define PIN_SPI_MISO     13
+#define PIN_SPI_SCLK     12
+
+// --- Chip Selects (CS) ---
+#define PIN_TFT_CS       10
+#define PIN_TFT_DC        9
+#define PIN_TFT_RST      14
+#define PIN_TFT_BL       21
+#define PIN_TOUCH_CS      4
+#define PIN_SD_CS         5
+#define PIN_CC1101_CS     6
+#define PIN_NRF24_CS      7
+#define PIN_NRF24_CE     15
+
+// --- GDO / IRQ Pins ---
+#define PIN_CC1101_GDO0  16
+#define PIN_TOUCH_IRQ    17
+
+// --- I2C Bus (PN532 NFC/RFID) ---
+#define PIN_I2C_SDA       8
+#define PIN_I2C_SCL      18
+
+// --- UART1 (u-blox NEO-M8N GPS) ---
+#define PIN_GPS_RX       44  // Conectar ao TX do GPS
+#define PIN_GPS_TX       43  // Conectar ao RX do GPS
+
+// --- Infrared (IR TX / RX) ---
+#define PIN_IR_TX        38
+#define PIN_IR_RX        39
+
+// --- Battery ADC ---
+#define PIN_BAT_ADC       1
+
+#endif // PINOUT_CONFIG_H

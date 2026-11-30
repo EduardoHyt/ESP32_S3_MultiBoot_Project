@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>ESP32-S3 TFT 2.8" Multi-Boot Simulator</title>
+<style>
+  body { background: #0a0a0a; color: #00ff41; font-family: 'Courier New', monospace; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+  .bezel { background: #181818; padding: 18px 24px; border-radius: 14px; border: 2px solid #2b2b2b; box-shadow: 0 0 35px rgba(0, 255, 65, 0.15); }
+  canvas { display: block; background: #000; border: 1px solid #00ff41; cursor: pointer; image-rendering: pixelated; }
+  .hint { margin-top: 12px; font-size: 13px; color: #7aff9c; text-align: center; }
+</style>
+</head>
+<body>
+<div class="bezel">
+  <canvas id="tft" width="320" height="240" style="width: 640px; height: 480px;"></canvas>
+</div>
+<div class="hint">PIN Padrão: <b>1337</b> | Clique nos ícones ou no <b>(i)</b> | Use <b>&lt; MENU</b> no canto inferior esquerdo</div>
+<script>
+const canvas = document.getElementById('tft');
+const ctx = canvas.getContext('2d');
+let state = 'LOCK'; // LOCK, BOOT, MENU, GEO
+let pin = '';
+let bootLines = [];
+let infoModal = -1;
+
+// Matrix rain
+const cols = 40;
+const drops = Array.from({length: cols}, () => Math.random() * 240);
+
+function drawMatrix() {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  ctx.fillRect(0, 0, 320, 240);
+  ctx.font = '9px monospace';
+  for (let i = 0; i < cols; i++) {
+    const ch = String.fromCharCode(33 + Math.floor(Math.random() * 93));
+    ctx.fillStyle = '#00ff41';
+    ctx.fillText(ch, i * 8, drops[i]);
+    if (drops[i] > 240 && Math.random() > 0.95) drops[i] = 0;
+    drops[i] += 6;
+  }
+}
+
+function drawLock() {
+  drawMatrix();
+  ctx.fillStyle = '#00ff41';
+  ctx.font = 'bold 14px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('ACCESS CONTROL', 160, 24);
+  ctx.strokeStyle = '#00ff41';
+  ctx.strokeRect(85, 36, 150, 24);
+  ctx.fillText(pin.split('').map(() => '*').join(' ') || '_ _ _ _', 160, 53);
+
+  const keys = ['1','2','3','4','5','6','7','8','9','CLR','0','OK'];
+  ctx.font = 'bold 15px monospace';
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 3; c++) {
+      const k = keys[r*3+c];
+      ctx.fillStyle = k === 'CLR' ? '#ff3b3b' : (k === 'OK' ? '#00e5ff' : '#00ff41');
+      ctx.fillText(k, 75 + c * 85, 92 + r * 38);
+    }
+  }
+}
+
+function startBoot() {
+  state = 'BOOT';
+  bootLines = [];
+  const logs = [
+    {t: '> EXEC POST_DIAGNOSTIC.SH...', c: '#00ff41'},
+    {t: '[OK]   MICROSD 64GB FAT32', c: '#00ff41'},
+    {t: '[OK]   PN532 NFC/RFID (I2C)', c: '#00ff41'},
+    {t: '[OK]   CC1101 SUB-GHZ RF', c: '#00ff41'},
+    {t: '[OK]   NRF24L01+PA+LNA 2.4G', c: '#00ff41'},
+    {t: '[OK]   UBLOX NEO-M8N GPS', c: '#00ff41'},
+    {t: '> BOOTING MULTI-BOOT MATRIX UI...', c: '#00e5ff'}
+  ];
+  let idx = 0;
+  const iv = setInterval(() => {
+    if (idx < logs.length) {
+      bootLines.push(logs[idx++]);
+    } else {
+      clearInterval(iv);
+      setTimeout(() => { state = 'MENU'; }, 700);
+    }
+  }, 260);
+}
+
+function drawBoot() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 320, 240);
+  ctx.textAlign = 'left';
+  ctx.font = '10px monospace';
+  bootLines.forEach((l, i) => {
+    ctx.fillStyle = l.c;
+    ctx.fillText(l.t, 12, 22 + i * 22);
+  });
+}
+
+function drawMenu() {
+  drawMatrix();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 320, 18);
+  ctx.strokeStyle = '#00ff41';
+  ctx.beginPath(); ctx.moveTo(0, 18); ctx.lineTo(320, 18); ctx.stroke();
+  ctx.fillStyle = '#00ff41';
+  ctx.textAlign = 'left';
+  ctx.font = '10px monospace';
+  ctx.fillText('ESP32-S3 MULTI-BOOT', 8, 13);
+  ctx.strokeRect(290, 4, 22, 10);
+  ctx.fillRect(292, 6, 16, 6);
+
+  ctx.textAlign = 'center';
+  // Q1: BRUCE
+  ctx.fillStyle = '#00e5ff'; ctx.font = 'bold 16px monospace';
+  ctx.fillText('BRUCE', 80, 68);
+  ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
+  ctx.fillText('(i)', 80, 108);
+
+  // Q2: GHOST ESP
+  ctx.fillStyle = '#b388ff'; ctx.font = 'bold 15px monospace';
+  ctx.fillText('GHOST ESP', 240, 68);
+  ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
+  ctx.fillText('(i)', 240, 108);
+
+  // Q3: MARAUDER
+  ctx.fillStyle = '#ff3b3b'; ctx.font = 'bold 15px monospace';
+  ctx.fillText('MARAUDER', 80, 178);
+  ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
+  ctx.fillText('(i)', 80, 218);
+
+  // Q4: HACKER MAP GEO EXPLOIT
+  ctx.fillStyle = '#ff3b3b'; ctx.font = 'bold 12px monospace';
+  ctx.fillText('HACKER MAP', 240, 170);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('GEO EXPLOIT', 240, 184);
+  ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
+  ctx.fillText('(i)', 240, 218);
+
+  if (infoModal >= 0) {
+    const titles = ['BRUCE FIRMWARE', 'GHOST ESP', 'ESP32 MARAUDER', 'GEO EXPLOIT / RUVIEW'];
+    const descs = [
+      'Sub-GHz CC1101, NFC PN532, IR e BadUSB.',
+      'Auditoria Wi-Fi/BLE, Deauth e Beacons.',
+      'Sniffer PCAP no SD e Wardriving GPS.',
+      'Mapa Offline + Radar Bluetooth Tags.'
+    ];
+    ctx.fillStyle = '#000';
+    ctx.fillRect(20, 40, 280, 160);
+    ctx.strokeStyle = '#00ff41';
+    ctx.strokeRect(20, 40, 280, 160);
+    ctx.fillStyle = '#00ff41'; ctx.font = 'bold 13px monospace';
+    ctx.fillText(titles[infoModal], 160, 70);
+    ctx.font = '10px monospace';
+    ctx.fillText(descs[infoModal], 160, 105);
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillText('[ CLIQUE PARA FECHAR ]', 160, 175);
+  }
+}
+
+function drawGeo() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 320, 240);
+  ctx.strokeStyle = '#05330e';
+  for (let x = 0; x < 320; x += 32) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,240); ctx.stroke(); }
+  for (let y = 0; y < 240; y += 32) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(320,y); ctx.stroke(); }
+  ctx.strokeStyle = '#00ff41';
+  ctx.beginPath(); ctx.arc(160, 120, 45, 0, Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(160, 120, 90, 0, Math.PI*2); ctx.stroke();
+  ctx.fillStyle = '#ff3b3b';
+  ctx.beginPath(); ctx.arc(160, 120, 3, 0, Math.PI*2); ctx.fill();
+
+  ctx.textAlign = 'left'; ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
+  ctx.fillText('GEO EXPLOIT // RUVIEW RADAR', 8, 14);
+  ctx.fillText('GPS: NEO-M8N ACTIVE | SD MAP READY', 8, 28);
+
+  // Botão virtual discreto canto inferior esquerdo
+  ctx.strokeRect(4, 218, 56, 18);
+  ctx.textAlign = 'center';
+  ctx.fillText('< MENU', 32, 230);
+}
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (320 / rect.width);
+  const y = (e.clientY - rect.top) * (240 / rect.height);
+
+  if (state === 'LOCK') {
+    if (y < 70) return;
+    const col = Math.floor((x - 32) / 85);
+    const row = Math.floor((y - 70) / 38);
+    if (col < 0 || col > 2 || row < 0 || row > 3) return;
+    const keys = ['1','2','3','4','5','6','7','8','9','CLR','0','OK'];
+    const k = keys[row*3+c];
+    if (k === 'CLR') pin = '';
+    else if (k === 'OK') {
+      if (pin === '1337') { pin = ''; startBoot(); }
+      else { pin = ''; alert('ACCESS DENIED (Use 1337)'); }
+    } else if (pin.length < 6) pin += k;
+  } else if (state === 'MENU') {
+    if (infoModal >= 0) { infoModal = -1; return; }
+    if (y < 20) return;
+    const col = x < 160 ? 0 : 1;
+    const row = y < 130 ? 0 : 1;
+    const idx = row * 2 + col;
+    if ((row === 0 && y > 95) || (row === 1 && y > 205)) {
+      infoModal = idx;
+    } else if (idx === 3) {
+      state = 'GEO';
+    } else {
+      alert('Iniciando partição OTA do firmware selecionado no ESP32-S3!');
+    }
+  } else if (state === 'GEO') {
+    if (x <= 65 && y >= 210) state = 'MENU';
+  }
+});
+
+setInterval(() => {
+  if (state === 'LOCK') drawLock();
+  else if (state === 'BOOT') drawBoot();
+  else if (state === 'MENU') drawMenu();
+  else if (state === 'GEO') drawGeo();
+}, 60);
+</script>
+</body>
+</html>

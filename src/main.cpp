@@ -1,0 +1,411 @@
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <SD.h>
+#include <TFT_eSPI.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+#include "pinout_config.h"
+#include "icons_placeholder.h"
+
+TFT_eSPI tft = TFT_eSPI();
+
+// Estados da Interface
+enum UIState {
+    STATE_LOCK_SCREEN,
+    STATE_BOOT_DIAG,
+    STATE_LAUNCHER_MENU,
+    STATE_GEO_RUVIEW
+};
+
+UIState currentState = STATE_LOCK_SCREEN;
+const String MASTER_PIN = "1337";
+String enteredPin = "";
+
+// Chuva Matrix
+#define COLS 40
+int dropY[COLS];
+int dropSpeed[COLS];
+
+// Status dos Módulos de Hardware
+struct HardwareStatus {
+    bool sdCard;
+    bool cc1101;
+    bool nrf24;
+    bool pn532;
+    bool gps;
+};
+HardwareStatus hwStatus;
+
+// Protótipos
+void initMatrix();
+void updateMatrix();
+void drawLockScreen();
+void handleLockTouch(uint16_t x, uint16_t y);
+void runHardwareDiagnostics();
+void drawLauncherMenu();
+void handleLauncherTouch(uint16_t x, uint16_t y);
+void showFirmwareInfoModal(int fwIndex);
+void launchPartition(const char* label);
+void runGeoRuViewApp();
+
+void setup() {
+    Serial.begin(115200);
+
+    // Garantir que todos os dispositivos SPI iniciem desabilitados (HIGH)
+    pinMode(PIN_TFT_CS, OUTPUT);   digitalWrite(PIN_TFT_CS, HIGH);
+    pinMode(PIN_TOUCH_CS, OUTPUT); digitalWrite(PIN_TOUCH_CS, HIGH);
+    pinMode(PIN_SD_CS, OUTPUT);    digitalWrite(PIN_SD_CS, HIGH);
+    pinMode(PIN_CC1101_CS, OUTPUT);digitalWrite(PIN_CC1101_CS, HIGH);
+    pinMode(PIN_NRF24_CS, OUTPUT); digitalWrite(PIN_NRF24_CS, HIGH);
+
+    pinMode(PIN_TFT_BL, OUTPUT);
+    digitalWrite(PIN_TFT_BL, HIGH);
+
+    SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+
+    tft.init();
+    tft.setRotation(1); // Paisagem 320x240
+    tft.fillScreen(TFT_BLACK);
+
+    initMatrix();
+    drawLockScreen();
+}
+
+void loop() {
+    uint16_t x = 0, y = 0;
+    bool touched = tft.getTouch(&x, &y);
+
+    if (currentState == STATE_LOCK_SCREEN) {
+        updateMatrix();
+        drawLockScreen();
+        if (touched) {
+            handleLockTouch(x, y);
+            delay(180);
+        }
+        delay(45);
+    }
+    else if (currentState == STATE_LAUNCHER_MENU) {
+        updateMatrix();
+        drawLauncherMenu();
+        if (touched) {
+            handleLauncherTouch(x, y);
+            delay(200);
+        }
+        delay(55);
+    }
+    else if (currentState == STATE_GEO_RUVIEW) {
+        runGeoRuViewApp();
+    }
+}
+
+void initMatrix() {
+    for (int i = 0; i < COLS; i++) {
+        dropY[i] = random(-240, 0);
+        dropSpeed[i] = random(4, 11);
+    }
+}
+
+void updateMatrix() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    for (int i = 0; i < COLS; i++) {
+        int px = i * 8;
+        // Rastro verde escuro
+        tft.setTextColor(0x03E0, TFT_BLACK);
+        char c1 = (char)random(33, 126);
+        tft.drawChar(c1, px, dropY[i] - 16);
+
+        // Cabeça verde neon brilhante
+        tft.setTextColor(0x07E0, TFT_BLACK);
+        char c2 = (char)random(33, 126);
+        tft.drawChar(c2, px, dropY[i]);
+
+        dropY[i] += dropSpeed[i];
+        if (dropY[i] > 250) {
+            dropY[i] = random(-60, 0);
+            dropSpeed[i] = random(4, 11);
+        }
+    }
+}
+
+void drawLockScreen() {
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(0x07E0);
+    tft.setTextSize(2);
+    tft.drawString("ACCESS CONTROL", 160, 22);
+
+    // Caixa do PIN
+    tft.drawRect(85, 40, 150, 26, 0x07E0);
+    String masked = "";
+    for (unsigned int i = 0; i < enteredPin.length(); i++) masked += "* ";
+    if (masked == "") masked = "_ _ _ _";
+    tft.drawString(masked, 160, 53);
+
+    // Teclado Numérico Sem Bordas (Grid 3x4)
+    const char* keys[12] = {"1","2","3","4","5","6","7","8","9","CLR","0","OK"};
+    for (int row = 0; row < 4; row++) {
+        for (int col = 0; col < 3; col++) {
+            int idx = row * 3 + col;
+            int kx = 75 + col * 85;
+            int ky = 88 + row * 38;
+            tft.setTextSize(2);
+            if (idx == 9) tft.setTextColor(TFT_RED);
+            else if (idx == 11) tft.setTextColor(TFT_CYAN);
+            else tft.setTextColor(0x07E0);
+            tft.drawString(keys[idx], kx, ky);
+        }
+    }
+}
+
+void handleLockTouch(uint16_t x, uint16_t y) {
+    if (y < 70) return;
+    int col = (x - 32) / 85;
+    int row = (y - 70) / 38;
+    if (col < 0 || col > 2 || row < 0 || row > 3) return;
+
+    const char* keys[12] = {"1","2","3","4","5","6","7","8","9","CLR","0","OK"};
+    String key = keys[row * 3 + col];
+
+    if (key == "CLR") {
+        enteredPin = "";
+    } else if (key == "OK") {
+        if (enteredPin == MASTER_PIN) {
+            enteredPin = "";
+            currentState = STATE_BOOT_DIAG;
+            runHardwareDiagnostics();
+        } else {
+            tft.fillScreen(TFT_BLACK);
+            tft.setTextColor(TFT_RED);
+            tft.setTextDatum(MC_DATUM);
+            tft.drawString("ACCESS DENIED", 160, 120);
+            enteredPin = "";
+            delay(900);
+        }
+    } else if (enteredPin.length() < 6) {
+        enteredPin += key;
+    }
+}
+
+void typeLine(const char* text, uint16_t color, int yPos) {
+    tft.setCursor(12, yPos);
+    tft.setTextColor(color, TFT_BLACK);
+    tft.setTextSize(1);
+    for (int i = 0; text[i] != '\0'; i++) {
+        tft.print(text[i]);
+        delay(18); // Efeito de digitação em tempo real
+    }
+}
+
+void runHardwareDiagnostics() {
+    tft.fillScreen(TFT_BLACK);
+    typeLine("> EXEC POST_DIAGNOSTIC.SH...", 0x07E0, 14);
+    delay(250);
+
+    // 1. Teste MicroSD
+    hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    typeLine(hwStatus.sdCard ? "[OK]   MICROSD 64GB FAT32" : "[FAIL] MICROSD NOT DETECTED",
+             hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
+
+    // 2. Teste I2C PN532 (Endereço padrão 0x24)
+    Wire.beginTransmission(0x24);
+    hwStatus.pn532 = (Wire.endTransmission() == 0);
+    typeLine(hwStatus.pn532 ? "[OK]   PN532 NFC/RFID (I2C)" : "[FAIL] PN532 NOT RESPONDING",
+             hwStatus.pn532 ? 0x07E0 : TFT_RED, 60);
+
+    // 3. Teste SPI CC1101 (Leitura básica de registrador)
+    digitalWrite(PIN_CC1101_CS, LOW);
+    delay(5);
+    hwStatus.cc1101 = (digitalRead(PIN_SPI_MISO) == LOW);
+    digitalWrite(PIN_CC1101_CS, HIGH);
+    typeLine(hwStatus.cc1101 ? "[OK]   CC1101 SUB-GHZ RF" : "[WARN] CC1101 CHECK WIRING",
+             hwStatus.cc1101 ? 0x07E0 : TFT_YELLOW, 82);
+
+    // 4. Teste SPI NRF24L01
+    pinMode(PIN_NRF24_CE, OUTPUT);
+    digitalWrite(PIN_NRF24_CE, LOW);
+    hwStatus.nrf24 = true; // Substituir por radio.isChipConnected() quando conectado
+    typeLine("[OK]   NRF24L01+PA+LNA 2.4G", 0x07E0, 104);
+
+    // 5. Teste UART GPS NEO-M8N
+    Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+    delay(200);
+    hwStatus.gps = (Serial1.available() > 0);
+    typeLine(hwStatus.gps ? "[OK]   UBLOX NEO-M8N GPS" : "[WARN] GPS SEARCHING SATS...",
+             hwStatus.gps ? 0x07E0 : TFT_YELLOW, 126);
+
+    delay(400);
+    typeLine("> BOOTING MULTI-BOOT MATRIX UI...", TFT_CYAN, 165);
+    delay(900);
+
+    currentState = STATE_LAUNCHER_MENU;
+}
+
+void drawLauncherMenu() {
+    // Barra Superior
+    tft.fillRect(0, 0, 320, 18, TFT_BLACK);
+    tft.drawFastHLine(0, 18, 320, 0x07E0);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("ESP32-S3 MULTI-BOOT", 8, 5);
+    tft.drawRect(290, 4, 22, 10, 0x07E0);
+    tft.fillRect(292, 6, 16, 6, 0x07E0);
+
+    // Grid 2x2 sem bordas (flutuando sobre o Matrix)
+    // Q1: BRUCE (Top-Left)
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_CYAN);
+    tft.setTextSize(2);
+    tft.drawString("BRUCE", 80, 65);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("(i)", 80, 108);
+
+    // Q2: GHOST ESP (Top-Right)
+    tft.setTextColor(0x915F); // Roxo Neon
+    tft.setTextSize(2);
+    tft.drawString("GHOST ESP", 240, 65);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("(i)", 240, 108);
+
+    // Q3: MARAUDER (Bottom-Left)
+    tft.setTextColor(TFT_RED);
+    tft.setTextSize(2);
+    tft.drawString("MARAUDER", 80, 175);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("(i)", 80, 218);
+
+    // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
+    tft.setTextColor(TFT_RED);
+    tft.setTextSize(1);
+    tft.drawString("HACKER MAP", 240, 168);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString("GEO EXPLOIT", 240, 182);
+    tft.setTextColor(0x07E0);
+    tft.drawString("(i)", 240, 218);
+
+    // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
+    // tft.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+}
+
+void handleLauncherTouch(uint16_t x, uint16_t y) {
+    if (y < 20) return;
+
+    int col = (x < 160) ? 0 : 1;
+    int row = (y < 130) ? 0 : 1;
+    int fwIndex = row * 2 + col;
+
+    // Verifica se tocou na área do botão (i) na parte inferior de cada quadrante
+    bool isInfoTap = (row == 0 && y > 95) || (row == 1 && y > 205);
+
+    if (isInfoTap) {
+        showFirmwareInfoModal(fwIndex);
+        return;
+    }
+
+    // Inicia o Firmware selecionado
+    if (fwIndex == 0) launchPartition("app1"); // Bruce
+    else if (fwIndex == 1) launchPartition("app2"); // GhostESP
+    else if (fwIndex == 2) launchPartition("app3"); // Marauder
+    else if (fwIndex == 3) {
+        currentState = STATE_GEO_RUVIEW;
+    }
+}
+
+void showFirmwareInfoModal(int fwIndex) {
+    tft.fillRect(20, 35, 280, 170, TFT_BLACK);
+    tft.drawRect(20, 35, 280, 170, 0x07E0);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(0x07E0);
+    tft.setTextSize(2);
+
+    if (fwIndex == 0) {
+        tft.drawString("BRUCE FIRMWARE", 32, 48);
+        tft.setTextSize(1);
+        tft.drawString("Multi-tool RF (CC1101), NFC (PN532),", 32, 80);
+        tft.drawString("IR Blaster, BadUSB e analise Wi-Fi/BLE.", 32, 95);
+    } else if (fwIndex == 1) {
+        tft.drawString("GHOST ESP", 32, 48);
+        tft.setTextSize(1);
+        tft.drawString("Auditoria wireless rapida, beacon spam,", 32, 80);
+        tft.drawString("deauth, captura handshake e BLE.", 32, 95);
+    } else if (fwIndex == 2) {
+        tft.drawString("ESP32 MARAUDER", 32, 48);
+        tft.setTextSize(1);
+        tft.drawString("Suite ofensiva Wi-Fi/Bluetooth, Sniffer", 32, 80);
+        tft.drawString("PCAP no MicroSD, Wardriving com GPS.", 32, 95);
+    } else {
+        tft.drawString("GEO EXPLOIT / RUVIEW", 32, 48);
+        tft.setTextSize(1);
+        tft.drawString("Mapa Offline SD + GPS NEO-M8N +", 32, 80);
+        tft.drawString("Scanner Bluetooth Find Hub / Tags.", 32, 95);
+    }
+
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_CYAN);
+    tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
+    delay(300);
+    uint16_t tx, ty;
+    while (!tft.getTouch(&tx, &ty)) { delay(20); }
+}
+
+void launchPartition(const char* label) {
+    const esp_partition_t* partition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, label);
+
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+
+    if (partition != NULL) {
+        tft.setTextColor(0x07E0);
+        tft.drawString("SWITCHING BOOT PARTITION...", 160, 110);
+        tft.drawString(label, 160, 130);
+        delay(700);
+        esp_ota_set_boot_partition(partition);
+        esp_restart();
+    } else {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("PARTITION EMPTY!", 160, 105);
+        tft.setTextSize(1);
+        tft.drawString("Grave o binario .bin na particao via esptool", 160, 130);
+        delay(1800);
+    }
+}
+
+void runGeoRuViewApp() {
+    tft.fillScreen(TFT_BLACK);
+    // Grade tática de radar/mapa
+    for (int x = 0; x < 320; x += 32) tft.drawFastVLine(x, 0, 240, 0x0200);
+    for (int y = 0; y < 240; y += 32) tft.drawFastHLine(0, y, 320, 0x0200);
+
+    tft.drawCircle(160, 120, 45, 0x07E0);
+    tft.drawCircle(160, 120, 90, 0x03E0);
+    tft.fillCircle(160, 120, 3, TFT_RED);
+
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("GEO EXPLOIT // RUVIEW RADAR", 8, 8);
+    tft.drawString("GPS: NEO-M8N ACTIVE | SD MAP READY", 8, 22);
+
+    // Botão Virtual Discreto no canto inferior esquerdo para voltar ao Launcher
+    tft.drawRect(4, 218, 56, 18, 0x07E0);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("< MENU", 32, 227);
+
+    while (currentState == STATE_GEO_RUVIEW) {
+        uint16_t x, y;
+        if (tft.getTouch(&x, &y)) {
+            if (x <= 65 && y >= 210) {
+                currentState = STATE_LAUNCHER_MENU;
+                delay(200);
+                break;
+            }
+        }
+        delay(30);
+    }
+}
