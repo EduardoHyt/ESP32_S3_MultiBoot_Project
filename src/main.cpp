@@ -179,6 +179,13 @@ void updateMatrix() {
 }
 
 void drawLockScreen() {
+    if (!hwStatus.touch) {
+        // Sem touch nao ha como digitar a senha: avisa em vez de parecer travado.
+        tft.setTextDatum(BC_DATUM);
+        tft.setTextSize(1);
+        tft.setTextColor(TFT_RED, TFT_BLACK);
+        tft.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+    }
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(0x07E0);
     tft.setTextSize(2);
@@ -422,9 +429,11 @@ void launchPartition(const char* label) {
         tft.drawString("SWITCHING BOOT PARTITION...", 160, 110);
         tft.drawString(label, 160, 130);
         delay(700);
-        esp_ota_set_boot_partition(partition);
-        esp_restart();
-    } else {
+        // Falha (ex.: particao vazia, imagem invalida) -> mostra o erro em vez de reiniciar.
+        if (esp_ota_set_boot_partition(partition) == ESP_OK) esp_restart();
+        tft.fillScreen(TFT_BLACK);
+    }
+    {
         tft.setTextColor(TFT_RED);
         tft.drawString("PARTITION EMPTY!", 160, 105);
         tft.setTextSize(1);

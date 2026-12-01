@@ -49,9 +49,7 @@ inline bool ft6336_begin(TwoWire& wire, int8_t rstPin) {
     }
     uint8_t id = 0;
     bool ok = ft6336_detail::readRegs(0xA3, &id, 1);
-#ifdef TOUCH_DEBUG
     Serial.printf("[touch] FT6336 %s, chip id=0x%02X\n", ok ? "ok" : "sem resposta", id);
-#endif
     return ok;
 }
 
@@ -69,9 +67,8 @@ inline bool ft6336_read(uint16_t* x, uint16_t* y) {
     *x = p.x;
     *y = p.y;
 #ifdef TOUCH_DEBUG
-    static bool wasDown = false;
-    if (!wasDown) Serial.printf("[touch] raw=%u,%u -> %u,%u\n", rawX, rawY, p.x, p.y);
-    wasDown = true;
+    if (!ft6336_detail::dbgDown()) Serial.printf("[touch] raw=%u,%u -> %u,%u\n", rawX, rawY, p.x, p.y);
+    ft6336_detail::dbgDown() = true;
 #endif
     return true;
 }
