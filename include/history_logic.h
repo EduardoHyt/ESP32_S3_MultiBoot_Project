@@ -78,15 +78,50 @@ inline bool parse_coord(const char* line, int idx, double limit, double* out) {
 }
 }  // namespace history_detail
 
-// lat/lon da linha. Falso para cabecalho, linha cortada, lixo, fora do mundo ou (0,0) (sem fix).
-inline bool history_point(LogKind kind, const char* line, double* lat, double* lon) {
-    int iLat, iLon;
-    if (kind == LogKind::GeoTrack) { iLat = 1; iLon = 2; }
-    else if (kind == LogKind::Wigle) { iLat = 6; iLon = 7; }
-    else return false;
+// Numero de campos da linha (respeitando aspas).
+inline int csv_count(const char* line) {
+    int n = 1;
+    bool quoted = false;
+    for (const char* p = line; *p && (quoted || (*p != '\r' && *p != '\n')); p++) {
+        if (*p == '"') quoted = !quoted;  // "" fecha e reabre: nao muda a contagem
+        else if (*p == ',' && !quoted) n++;
+    }
+    return n;
+}
+
+// Colunas de lat/lon e numero de campos esperado de cada linha de dados.
+struct HistCols { int lat; int lon; int count; };
+
+// Padrao: trajeto do launcher (GEO_LOG_HEADER) e WiGLE 1.4 (11 colunas).
+inline HistCols history_default_cols(LogKind kind) {
+    if (kind == LogKind::GeoTrack) return {1, 2, 6};
+    if (kind == LogKind::Wigle) return {6, 7, 11};
+    return {-1, -1, 0};
+}
+
+// Le as colunas da linha de cabecalho WiGLE ("MAC,...,CurrentLatitude,CurrentLongitude,...").
+// Versoes diferentes (1.4, 1.6) mudam a posicao. Falso (cols intacto) se nao achar as duas.
+inline bool history_cols_from_header(const char* header, HistCols* cols) {
+    int n = csv_count(header);
+    int iLat = -1, iLon = -1;
+    char f[32];
+    for (int i = 0; i < n; i++) {
+        if (!csv_field(header, i, f, sizeof(f))) break;
+        if (strcmp(f, "CurrentLatitude") == 0) iLat = i;
+        else if (strcmp(f, "CurrentLongitude") == 0) iLon = i;
+    }
+    if (iLat < 0 || iLon < 0) return false;
+    *cols = {iLat, iLon, n};
+    return true;
+}
+
+// lat/lon da linha. Falso para cabecalho, linha cortada, numero de campos diferente do
+// esperado (ex.: SSID com virgula sem aspas), lixo, fora do mundo ou (0,0) (sem fix).
+inline bool history_point(const HistCols& cols, const char* line, double* lat, double* lon) {
+    if (cols.lat < 0 || cols.lon < 0 || csv_count(line) != cols.count) return false;
     double a, b;
-    if (!history_detail::parse_coord(line, iLat, 90.0, &a)) return false;
-    if (!history_detail::parse_coord(line, iLon, 180.0, &b)) return false;
+    if (!history_detail::parse_coord(line, cols.lat, 90.0, &a)) return false;
+    if (!history_detail::parse_coord(line, cols.lon, 180.0, &b)) return false;
     if (a == 0.0 && b == 0.0) return false;
     *lat = a;
     *lon = b;

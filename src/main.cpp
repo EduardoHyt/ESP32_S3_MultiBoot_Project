@@ -892,16 +892,21 @@ void showHistoryDetail(const HistEntry& e) {
     char firstT[24] = "--", lastT[24] = "--";
     GeoBox box;
     char buf[256];
+    // Colunas de lat/lon: padrao do formato, corrigidas pelo cabecalho "MAC,..." (WiGLE 1.4/1.6).
+    HistCols cols = history_default_cols(e.kind);
     if (f) {
         LineReader r(f);
         while (r.next(buf, sizeof(buf))) {
             if ((rows & 0xFF) == 0) gpsPoll();
-            if (buf[0] == '\0' || strncmp(buf, "utc,", 4) == 0 || strncmp(buf, "WigleWifi", 9) == 0 ||
-                strncmp(buf, "MAC,", 4) == 0)
+            if (strncmp(buf, "MAC,", 4) == 0) {
+                history_cols_from_header(buf, &cols);
+                continue;
+            }
+            if (buf[0] == '\0' || strncmp(buf, "utc,", 4) == 0 || strncmp(buf, "WigleWifi", 9) == 0)
                 continue;  // cabecalhos e linhas vazias
             rows++;
             double lat, lon;
-            if (!history_point(e.kind, buf, &lat, &lon)) continue;
+            if (!history_point(cols, buf, &lat, &lon)) continue;
             if (points > 0 && geo) dist += geo_distance_m(prevLat, prevLon, lat, lon);
             prevLat = lat;
             prevLon = lon;
@@ -935,7 +940,7 @@ void showHistoryDetail(const HistEntry& e) {
         while (r.next(buf, sizeof(buf))) {
             if ((++n & 0xFF) == 0) gpsPoll();
             double lat, lon;
-            if (!history_point(e.kind, buf, &lat, &lon)) continue;
+            if (!history_point(cols, buf, &lat, &lon)) continue;
             int16_t px, py;
             if (!box_to_screen(box, lat, lon, mx, my, mw, mh, &px, &py)) continue;
             if (geo) {

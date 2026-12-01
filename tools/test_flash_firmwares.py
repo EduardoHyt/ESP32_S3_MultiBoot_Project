@@ -52,6 +52,12 @@ class ImageTest(unittest.TestCase):
         app = app_image(sha_tail=b"\xff")
         self.assertEqual(ff.extract_app(merged_image(app)), app)
 
+    def test_merged_without_app_is_refused(self):
+        data = bytearray(merged_image(app_image()))
+        data[0x8000 + 2] = 1  # unica particao vira "data": nenhum app na tabela
+        with self.assertRaisesRegex(ValueError, "nenhum app"):
+            ff.extract_app(bytes(data))
+
     def test_image_size(self):
         app = app_image()
         self.assertEqual(ff.image_size(app + b"\xff" * 100), len(app))

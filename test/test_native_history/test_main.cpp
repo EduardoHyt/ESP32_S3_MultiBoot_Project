@@ -46,25 +46,60 @@ void test_csv_field_strips_line_end() {
 
 void test_point_geo_track() {
     double lat = 0, lon = 0;
-    TEST_ASSERT_TRUE(history_point(LogKind::GeoTrack, "14:32:05,-23.550520,-46.633308,760.0,8,1.2", &lat, &lon));
+    TEST_ASSERT_TRUE(history_point(history_default_cols(LogKind::GeoTrack), "14:32:05,-23.550520,-46.633308,760.0,8,1.2", &lat, &lon));
     TEST_ASSERT_DOUBLE_WITHIN(1e-6, -23.55052, lat);
     TEST_ASSERT_DOUBLE_WITHIN(1e-6, -46.633308, lon);
 }
 void test_point_wigle_with_quoted_ssid() {
     double lat = 0, lon = 0;
     const char* line = "AA:BB:CC:DD:EE:FF,\"Bar, do Ze\",[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,760,5,WIFI";
-    TEST_ASSERT_TRUE(history_point(LogKind::Wigle, line, &lat, &lon));
+    TEST_ASSERT_TRUE(history_point(history_default_cols(LogKind::Wigle), line, &lat, &lon));
     TEST_ASSERT_DOUBLE_WITHIN(1e-9, -23.5, lat);
     TEST_ASSERT_DOUBLE_WITHIN(1e-9, -46.6, lon);
 }
 void test_point_rejects_header_cut_and_zero() {
     double lat = 0, lon = 0;
-    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "utc,lat,lon,alt_m,sats,hdop", &lat, &lon));
-    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,-23.55", &lat, &lon));     // linha cortada
-    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,-23.5x,-46.6", &lat, &lon)); // lixo
-    TEST_ASSERT_FALSE(history_point(LogKind::Wigle, "M,S,A,F,6,-70,0.000000,0.000000,0,0,WIFI", &lat, &lon));
-    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,95.0,10.0,1,1,1", &lat, &lon)); // fora do mundo
-    TEST_ASSERT_FALSE(history_point(LogKind::None, "14:32:05,-23.5,-46.6", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack), "utc,lat,lon,alt_m,sats,hdop", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack), "14:32:05,-23.55", &lat, &lon));     // linha cortada
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack), "14:32:05,-23.5x,-46.6", &lat, &lon)); // lixo
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle), "M,S,A,F,6,-70,0.000000,0.000000,0,0,WIFI", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack), "14:32:05,95.0,10.0,1,1,1", &lat, &lon)); // fora do mundo
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::None), "14:32:05,-23.5,-46.6", &lat, &lon));
+}
+
+// Revisao final: achados 1-3
+void test_point_rejects_unquoted_comma_in_ssid() {
+    double lat = 0, lon = 0;
+    const char* line = "AA:BB:CC:DD:EE:FF,Bar,Ze,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,760,5,WIFI";
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle), line, &lat, &lon));
+}
+void test_point_rejects_line_cut_in_longitude() {
+    double lat = 0, lon = 0;
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack), "14:32:05,-23.550520,-46.6", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle),
+                                    "AA:BB:CC:DD:EE:FF,X,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-4", &lat, &lon));
+}
+static const char* WIGLE16_COLS =
+    "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,"
+    "AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type";
+void test_cols_from_wigle16_header() {
+    HistCols c = history_default_cols(LogKind::Wigle);
+    TEST_ASSERT_TRUE(history_cols_from_header(WIGLE16_COLS, &c));
+    TEST_ASSERT_EQUAL_INT(7, c.lat);
+    TEST_ASSERT_EQUAL_INT(8, c.lon);
+    TEST_ASSERT_EQUAL_INT(14, c.count);
+    double lat = 0, lon = 0;
+    const char* line = "AA:BB:CC:DD:EE:FF,X,[WPA2],2026-11-30 14:00:00,6,2437,-70,-23.5,-46.6,760,5,,,WIFI";
+    TEST_ASSERT_TRUE(history_point(c, line, &lat, &lon));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -23.5, lat);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -46.6, lon);
+}
+void test_cols_header_without_position_keeps_default() {
+    HistCols c = history_default_cols(LogKind::Wigle);
+    TEST_ASSERT_FALSE(history_cols_from_header("MAC,SSID,AuthMode", &c));
+    TEST_ASSERT_EQUAL_INT(6, c.lat);
+    TEST_ASSERT_EQUAL_INT(7, c.lon);
+    TEST_ASSERT_EQUAL_INT(11, c.count);
 }
 
 void test_box_corners() {
@@ -135,5 +170,9 @@ int main() {
     RUN_TEST(test_order_geo_newest_first);
     RUN_TEST(test_order_geo_before_wigle);
     RUN_TEST(test_order_wigle_numeric);
+    RUN_TEST(test_point_rejects_unquoted_comma_in_ssid);
+    RUN_TEST(test_point_rejects_line_cut_in_longitude);
+    RUN_TEST(test_cols_from_wigle16_header);
+    RUN_TEST(test_cols_header_without_position_keeps_default);
     return UNITY_END();
 }

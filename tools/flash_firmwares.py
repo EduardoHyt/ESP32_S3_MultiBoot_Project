@@ -70,7 +70,8 @@ def _merged_app_slice(data):
         if ptype == 0 and subtype in (0x00, 0x10) and off < len(data):
             region = data[off:off + size]
             return region[:image_size(region)]
-    return None
+    # Tem tabela de particoes mas nenhum app: gravar o arquivo inteiro poria o bootloader na particao.
+    raise ValueError("imagem merged sem nenhum app (factory/ota_0) na tabela de particoes")
 
 
 def extract_app(data):
@@ -135,8 +136,8 @@ def main(argv=None):
             continue
         with open(chosen[name], "rb") as f:
             raw = f.read()
-        app = extract_app(raw)
         try:
+            app = extract_app(raw)
             check_image(app, parts[label][1])
         except ValueError as e:
             raise SystemExit("%s (%s): %s" % (name, chosen[name], e))
