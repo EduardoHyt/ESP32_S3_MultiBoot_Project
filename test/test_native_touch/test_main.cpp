@@ -52,6 +52,34 @@ void test_tap_millis_wraparound() {
     TEST_ASSERT_TRUE(tap_update(d, true, 0x00000100u));
 }
 
+void test_sample_error_keeps_state() {
+    TapDetector d;
+    tap_update_sample(d, TouchSample::Up, 0);
+    TEST_ASSERT_TRUE(tap_update_sample(d, TouchSample::Down, 200));
+    TEST_ASSERT_FALSE(tap_update_sample(d, TouchSample::Error, 260));
+    TEST_ASSERT_FALSE(tap_update_sample(d, TouchSample::Down, 300));
+}
+
+void test_sample_error_then_up_then_down() {
+    TapDetector d;
+    tap_update_sample(d, TouchSample::Up, 0);
+    TEST_ASSERT_TRUE(tap_update_sample(d, TouchSample::Down, 200));
+    TEST_ASSERT_FALSE(tap_update_sample(d, TouchSample::Error, 260));
+    TEST_ASSERT_FALSE(tap_update_sample(d, TouchSample::Up, 400));
+    TEST_ASSERT_TRUE(tap_update_sample(d, TouchSample::Down, 600));
+}
+
+void test_latch_keeps_first() {
+    TapLatch l;
+    uint16_t x = 0, y = 0;
+    latch_put(l, 1, 2);
+    latch_put(l, 3, 4);
+    TEST_ASSERT_TRUE(latch_take(l, &x, &y));
+    TEST_ASSERT_EQUAL_UINT16(1, x);
+    TEST_ASSERT_EQUAL_UINT16(2, y);
+    TEST_ASSERT_FALSE(latch_take(l, &x, &y));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_map_swap_only);
@@ -63,5 +91,8 @@ int main() {
     RUN_TEST(test_tap_finger_down_at_start_ignored);
     RUN_TEST(test_tap_min_interval);
     RUN_TEST(test_tap_millis_wraparound);
+    RUN_TEST(test_sample_error_keeps_state);
+    RUN_TEST(test_sample_error_then_up_then_down);
+    RUN_TEST(test_latch_keeps_first);
     return UNITY_END();
 }

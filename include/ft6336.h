@@ -53,16 +53,14 @@ inline bool ft6336_begin(TwoWire& wire, int8_t rstPin) {
     return ok;
 }
 
-// Verdadeiro se ha um dedo apoiado agora; x/y ja na rotacao 1 (320x240).
-inline bool ft6336_read(uint16_t* x, uint16_t* y) {
-    uint8_t status = 0;
-    if (!ft6336_detail::readRegs(0x02, &status, 1)) return false;
-    uint8_t points = status & 0x0F;
-    if (points < 1 || points > 2) { ft6336_detail::dbgDown() = false; return false; }
-    uint8_t b[4];
-    if (!ft6336_detail::readRegs(0x03, b, 4)) return false;
-    uint16_t rawX = ((uint16_t)(b[0] & 0x0F) << 8) | b[1];
-    uint16_t rawY = ((uint16_t)(b[2] & 0x0F) << 8) | b[3];
+// Uma leitura em rajada (0x02..0x06): Up, Down (x/y na rotacao 1, 320x240) ou Error (I2C).
+inline TouchSample ft6336_sample(uint16_t* x, uint16_t* y) {
+    uint8_t b[5];
+    if (!ft6336_detail::readRegs(0x02, b, 5)) return TouchSample::Error;
+    uint8_t points = b[0] & 0x0F;
+    if (points < 1 || points > 2) { ft6336_detail::dbgDown() = false; return TouchSample::Up; }
+    uint16_t rawX = ((uint16_t)(b[1] & 0x0F) << 8) | b[2];
+    uint16_t rawY = ((uint16_t)(b[3] & 0x0F) << 8) | b[4];
     TouchPoint p = touch_map(rawX, rawY, FT6336_SWAP_XY, FT6336_INVERT_X, FT6336_INVERT_Y);
     *x = p.x;
     *y = p.y;
@@ -70,14 +68,19 @@ inline bool ft6336_read(uint16_t* x, uint16_t* y) {
     if (!ft6336_detail::dbgDown()) Serial.printf("[touch] raw=%u,%u -> %u,%u\n", rawX, rawY, p.x, p.y);
     ft6336_detail::dbgDown() = true;
 #endif
-    return true;
+    return TouchSample::Down;
 }
 
-// Verdadeiro uma unica vez por toque (borda de pressionar).
+// Verdadeiro se ha um dedo apoiado agora.
+inline bool ft6336_read(uint16_t* x, uint16_t* y) {
+    return ft6336_sample(x, y) == TouchSample::Down;
+}
+
+// Verdadeiro uma unica vez por toque (borda de pressionar). Erro de I2C nao conta como soltar.
 inline bool ft6336_tap(uint16_t* x, uint16_t* y) {
     uint16_t tx = 0, ty = 0;
-    bool down = ft6336_read(&tx, &ty);
-    if (tap_update(ft6336_detail::tap(), down, millis())) {
+    TouchSample s = ft6336_sample(&tx, &ty);
+    if (tap_update_sample(ft6336_detail::tap(), s, millis())) {
         *x = tx;
         *y = ty;
         return true;

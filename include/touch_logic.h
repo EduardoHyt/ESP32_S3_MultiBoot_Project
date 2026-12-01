@@ -32,3 +32,31 @@ inline bool tap_update(TapDetector& d, bool down, uint32_t nowMs,
     d.lastTapMs = nowMs;
     return true;
 }
+
+// Resultado de uma leitura do controlador. Error = I2C falhou: nao sabemos se ha
+// dedo, entao o detector fica como estava (evita "soltou e apertou" falso).
+enum class TouchSample { Up, Down, Error };
+
+inline bool tap_update_sample(TapDetector& d, TouchSample s, uint32_t nowMs,
+                              uint32_t minIntervalMs = TAP_MIN_INTERVAL_MS) {
+    if (s == TouchSample::Error) return false;
+    return tap_update(d, s == TouchSample::Down, nowMs, minIntervalMs);
+}
+
+// Guarda um toque ocorrido durante uma espera ate o laco principal ler.
+struct TapLatch { bool pending = false; uint16_t x = 0; uint16_t y = 0; };
+
+inline void latch_put(TapLatch& l, uint16_t x, uint16_t y) {
+    if (l.pending) return;
+    l.pending = true;
+    l.x = x;
+    l.y = y;
+}
+
+inline bool latch_take(TapLatch& l, uint16_t* x, uint16_t* y) {
+    if (!l.pending) return false;
+    l.pending = false;
+    *x = l.x;
+    *y = l.y;
+    return true;
+}

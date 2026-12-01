@@ -29,7 +29,6 @@
 #define PIN_I2C_SDA       8   // CTP_SDA
 #define PIN_I2C_SCL      18   // CTP_SCL
 #define PIN_TOUCH_RST     2   // CTP_RST
-#define TOUCH_I2C_ADDR 0x38
 
 // --- UART1 (u-blox NEO-M8N GPS) ---
 #define PIN_GPS_RX       44  // Conectar ao TX do GPS
