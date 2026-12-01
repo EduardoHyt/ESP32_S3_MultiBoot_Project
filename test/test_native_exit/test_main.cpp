@@ -54,6 +54,23 @@ void test_hold_millis_wraparound() {
     TEST_ASSERT_TRUE(exit_hold_update(h, true, 300, 230, 0x00000200u));
 }
 
+// Tela em pe (Marauder 240x320): "sair" no canto inferior direito dessa tela
+void test_exit_hit_portrait() {
+    TEST_ASSERT_TRUE(exit_hit_wh(214, 311, 240, 320));
+    TEST_ASSERT_TRUE(exit_hit_wh(239, 319, 240, 320));
+    TEST_ASSERT_FALSE(exit_hit_wh(290, 227, 240, 320));
+    TEST_ASSERT_FALSE(exit_hit_wh(214, 200, 240, 320));
+}
+void test_exit_hit_wh_landscape_matches_exit_hit() {
+    TEST_ASSERT_TRUE(exit_hit_wh(294, 227, 320, 240));
+    TEST_ASSERT_FALSE(exit_hit_wh(265, 227, 320, 240));
+}
+void test_hold_portrait() {
+    ExitHold h;
+    exit_hold_update_wh(h, true, 220, 310, 0, 240, 320);
+    TEST_ASSERT_TRUE(exit_hold_update_wh(h, true, 220, 310, 1000, 240, 320));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_exit_hit_center);
@@ -66,5 +83,8 @@ int main() {
     RUN_TEST(test_hold_lift_resets);
     RUN_TEST(test_hold_outside_corner_resets);
     RUN_TEST(test_hold_millis_wraparound);
+    RUN_TEST(test_exit_hit_portrait);
+    RUN_TEST(test_exit_hit_wh_landscape_matches_exit_hit);
+    RUN_TEST(test_hold_portrait);
     return UNITY_END();
 }
