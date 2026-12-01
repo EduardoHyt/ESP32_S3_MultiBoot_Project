@@ -3,3 +3,4 @@
 platformio.ini.bak
 __pycache__/
 .superpowers/
+firmwares/bin/
