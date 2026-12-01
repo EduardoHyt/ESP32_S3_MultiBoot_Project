@@ -29,6 +29,9 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
    ```
 4. Compile e faça o upload pelo ícone de seta (`PlatformIO: Upload`) na barra inferior do VS Code.
 
+## Ligações (montagem)
+Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `docs/hardware/ligacoes.html` (abre no navegador).
+
 ## Touch capacitivo FT6336
 - A tela é ILI9341 2.8" com touch **capacitivo FT6336** no I2C, endereço `0x38`. Ele divide o barramento com o PN532 (`0x24`).
 - Ligação: `CTP_SDA` → GPIO 8, `CTP_SCL` → GPIO 18, `CTP_RST` → GPIO 2, `CTP_INT` → GPIO 17 (reservado; a leitura atual é por polling).
