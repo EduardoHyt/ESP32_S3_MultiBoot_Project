@@ -8,6 +8,7 @@
 #include "pinout_config.h"
 #include "icons_placeholder.h"
 #include "ft6336.h"
+#include "launcher_exit.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -50,6 +51,7 @@ void handleLauncherTouch(uint16_t x, uint16_t y);
 void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
+void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
 
 void setup() {
     Serial.begin(115200);
@@ -72,7 +74,22 @@ void setup() {
     tft.fillScreen(TFT_BLACK);
 
     initMatrix();
-    drawLockScreen();
+    // Volta de um firmware pelo "sair" (reinicio por software): direto ao menu.
+    if (boot_entry_for(esp_reset_reason() == ESP_RST_SW) == BootEntry::LauncherMenu) {
+        currentState = STATE_LAUNCHER_MENU;
+        drawLauncherMenu();
+    } else {
+        drawLockScreen();
+    }
+}
+
+// Desenho do botao "sair" com TFT_eSPI (os firmwares usam o proprio callback).
+void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label) {
+    tft.drawRect(x, y, w, h, 0x07E0);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString(label, x + w / 2, y + h / 2);
 }
 
 void loop() {
@@ -394,15 +411,13 @@ void runGeoRuViewApp() {
     tft.drawString("GEO EXPLOIT // RUVIEW RADAR", 8, 8);
     tft.drawString("GPS: NEO-M8N ACTIVE | SD MAP READY", 8, 22);
 
-    // Botão Virtual Discreto no canto inferior esquerdo para voltar ao Launcher
-    tft.drawRect(4, 218, 56, 18, 0x07E0);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString("< MENU", 32, 227);
+    // Botao "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
+    launcher_exit_draw(drawExitButton);
 
     while (currentState == STATE_GEO_RUVIEW) {
         uint16_t x, y;
         if (ft6336_tap(&x, &y)) {
-            if (x <= 65 && y >= 210) {
+            if (exit_hit(x, y)) {
                 currentState = STATE_LAUNCHER_MENU;
                 delay(200);
                 break;
