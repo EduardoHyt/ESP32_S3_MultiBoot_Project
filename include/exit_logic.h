@@ -11,16 +11,21 @@ constexpr int16_t EXIT_HIT_PAD = 6;   // area de toque um pouco maior que o dese
 constexpr int16_t EXIT_SCREEN_W = 320;
 constexpr int16_t EXIT_SCREEN_H = 240;
 
-inline bool exit_hit(uint16_t x, uint16_t y) {
-    int32_t x0 = EXIT_BTN_X - EXIT_HIT_PAD;
-    int32_t y0 = EXIT_BTN_Y - EXIT_HIT_PAD;
-    int32_t x1 = EXIT_BTN_X + EXIT_BTN_W - 1 + EXIT_HIT_PAD;
-    int32_t y1 = EXIT_BTN_Y + EXIT_BTN_H - 1 + EXIT_HIT_PAD;
+// Toque dentro do retangulo (com margem extra), limitado a tela.
+inline bool rect_hit(uint16_t x, uint16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t pad) {
+    int32_t x0 = rx - pad;
+    int32_t y0 = ry - pad;
+    int32_t x1 = rx + rw - 1 + pad;
+    int32_t y1 = ry + rh - 1 + pad;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > EXIT_SCREEN_W - 1) x1 = EXIT_SCREEN_W - 1;
     if (y1 > EXIT_SCREEN_H - 1) y1 = EXIT_SCREEN_H - 1;
     return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
+inline bool exit_hit(uint16_t x, uint16_t y) {
+    return rect_hit(x, y, EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD);
 }
 
 enum class BootEntry { LockScreen, LauncherMenu };

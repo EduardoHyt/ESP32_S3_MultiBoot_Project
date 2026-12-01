@@ -1,0 +1,38 @@
+// Logica pura da gravacao do trajeto do GPS no SD (sem Arduino), testavel no PC.
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <math.h>
+
+#define GEO_LOG_DIR "/geo"
+// O historico reconhece os trajetos do launcher por este cabecalho.
+#define GEO_LOG_HEADER "utc,lat,lon,alt_m,sats,hdop"
+constexpr uint32_t GEO_LOG_PERIOD_MS = 1000;  // um ponto por segundo com fix
+constexpr uint32_t GEO_LOG_FLUSH_MS = 5000;   // a chave pode cortar a energia a qualquer momento
+
+// /geo/AAAAMMDD_HHMMSS.csv (hora UTC do GPS) ou /geo/semhora_NNNN.csv.
+inline void geo_log_filename(char* out, size_t n, bool timeValid, uint16_t Y, uint8_t M, uint8_t D,
+                             uint8_t h, uint8_t m, uint8_t s, uint16_t seq) {
+    if (timeValid)
+        snprintf(out, n, GEO_LOG_DIR "/%04u%02u%02u_%02u%02u%02u.csv", Y, M, D, h, m, s);
+    else
+        snprintf(out, n, GEO_LOG_DIR "/semhora_%04u.csv", seq);
+}
+
+inline void geo_log_line(char* out, size_t n, uint8_t h, uint8_t m, uint8_t s, double lat, double lon,
+                         double altM, uint32_t sats, double hdop) {
+    snprintf(out, n, "%02u:%02u:%02u,%.6f,%.6f,%.1f,%lu,%.1f", h, m, s, lat, lon, altM,
+             (unsigned long)sats, hdop);
+}
+
+// Distancia em metros entre dois pontos (haversine, raio medio da Terra).
+inline double geo_distance_m(double lat1, double lon1, double lat2, double lon2) {
+    const double R = 6371000.0;
+    const double k = M_PI / 180.0;
+    double dLat = (lat2 - lat1) * k;
+    double dLon = (lon2 - lon1) * k;
+    double a = sin(dLat / 2) * sin(dLat / 2) +
+               cos(lat1 * k) * cos(lat2 * k) * sin(dLon / 2) * sin(dLon / 2);
+    return 2 * R * atan2(sqrt(a), sqrt(1 - a));
+}

@@ -12,6 +12,7 @@
 #include <TinyGPSPlus.h>
 #include "gps_logic.h"
 #include "rf_check.h"
+#include "geo_log.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -20,7 +21,8 @@ enum UIState {
     STATE_LOCK_SCREEN,
     STATE_BOOT_DIAG,
     STATE_LAUNCHER_MENU,
-    STATE_GEO_RUVIEW
+    STATE_GEO_RUVIEW,
+    STATE_HISTORY
 };
 
 UIState currentState = STATE_LOCK_SCREEN;
@@ -64,6 +66,7 @@ void handleLauncherTouch(uint16_t x, uint16_t y);
 void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
+void runHistoryApp();
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
 void drawGpsInfo();
 GpsState gpsCurrentState();
@@ -104,6 +107,7 @@ void setup() {
 
 // Desenho do botao "sair" com TFT_eSPI (os firmwares usam o proprio callback).
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label) {
+    tft.fillRect(x, y, w, h, TFT_BLACK);
     tft.drawRect(x, y, w, h, 0x07E0);
     tft.setTextDatum(MC_DATUM);
     tft.setTextSize(1);
@@ -169,6 +173,9 @@ void loop() {
     }
     else if (currentState == STATE_GEO_RUVIEW) {
         runGeoRuViewApp();
+    }
+    else if (currentState == STATE_HISTORY) {
+        runHistoryApp();
     }
 }
 
@@ -506,14 +513,152 @@ void launchPartition(const char* label) {
     }
 }
 
+// ---------- Tela Geo: radar, GPS ao vivo e gravacao do trajeto ----------
+
+// Botoes da barra inferior (mesma altura/tamanho do "sair").
+const int16_t REC_BTN_X = 4;
+const int16_t HIST_BTN_X = 64;  // sem sobrepor a area de toque do REC
+
+// Gravacao do trajeto no SD
+File geoFile;
+bool geoRec = false;         // usuario ligou o REC
+bool geoFileOpen = false;    // arquivo criado (so no primeiro ponto com fix)
+uint32_t geoPoints = 0;
+uint32_t geoLastLogMs = 0;
+uint32_t geoLastFlushMs = 0;
+char geoPath[40] = "";
+const char* geoErr = nullptr; // mensagem de erro do SD, se houver
+
+// SD inicializa no POST; quando o boot pula o POST (volta pelo "sair"), inicializa aqui.
+bool ensureSd() {
+    if (!hwStatus.sdCard) hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    return hwStatus.sdCard;
+}
+
+// Limpa uma faixa horizontal da tela Geo e redesenha grade e radar nela.
+void clearGeoBand(int16_t y, int16_t h) {
+    tft.fillRect(0, y, 320, h, TFT_BLACK);
+    for (int gx = 0; gx < 320; gx += 32) tft.drawFastVLine(gx, y, h, 0x0200);
+    for (int gy = 0; gy < 240; gy += 32)
+        if (gy >= y && gy < y + h) tft.drawFastHLine(0, gy, 320, 0x0200);
+    tft.drawCircle(160, 120, 45, 0x07E0);
+    tft.drawCircle(160, 120, 90, 0x03E0);
+    tft.fillCircle(160, 120, 3, TFT_RED);
+}
+
+void drawButton(int16_t x, const char* label, uint16_t color) {
+    tft.fillRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
+    tft.drawRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(color);
+    tft.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
+}
+
+void drawGeoButtons() {
+    if (geoRec) drawButton(REC_BTN_X, "PARAR", TFT_RED);
+    else drawButton(REC_BTN_X, "REC", 0x07E0);
+    drawButton(HIST_BTN_X, "HIST", TFT_CYAN);
+    // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
+    launcher_exit_draw(drawExitButton);
+}
+
+// Linha de estado da gravacao, logo acima dos botoes.
+void drawRecStatus() {
+    char line[64];
+    uint16_t color = 0x03E0;
+    if (geoErr) {
+        snprintf(line, sizeof(line), "REC: %s", geoErr);
+        color = TFT_RED;
+    } else if (!geoRec) {
+        snprintf(line, sizeof(line), "REC: PARADO");
+    } else if (!geoFileOpen) {
+        snprintf(line, sizeof(line), "REC: AGUARDANDO FIX...");
+        color = TFT_YELLOW;
+    } else {
+        snprintf(line, sizeof(line), "REC: %lu PTS  %s", (unsigned long)geoPoints, geoPath + 5);
+        color = TFT_RED;
+    }
+    clearGeoBand(200, 14);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(color);
+    tft.drawString(line, 8, 203);
+}
+
+// Cria o arquivo do trajeto (nome pela hora UTC do GPS).
+bool geoOpenFile() {
+    if (!SD.exists(GEO_LOG_DIR)) SD.mkdir(GEO_LOG_DIR);
+    bool timeOk = gps.date.isValid() && gps.time.isValid() && gps.date.year() >= 2020;
+    if (timeOk) {
+        geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
+                         gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
+    } else {
+        for (uint16_t seq = 0; seq < 10000; seq++) {
+            geo_log_filename(geoPath, sizeof(geoPath), false, 0, 0, 0, 0, 0, 0, seq);
+            if (!SD.exists(geoPath)) break;
+        }
+    }
+    geoFile = SD.open(geoPath, FILE_WRITE);
+    if (!geoFile) return false;
+    geoFile.println(GEO_LOG_HEADER);
+    geoFileOpen = true;
+    geoPoints = 0;
+    geoLastFlushMs = millis();
+    return true;
+}
+
+void geoRecStop() {
+    if (geoFileOpen) {
+        geoFile.flush();
+        geoFile.close();
+    }
+    geoFileOpen = false;
+    geoRec = false;
+}
+
+void geoRecStart() {
+    geoErr = nullptr;
+    if (!ensureSd()) {
+        geoErr = "SEM CARTAO SD";
+        return;
+    }
+    geoRec = true;
+    geoFileOpen = false;
+    geoLastLogMs = 0;
+}
+
+// Grava um ponto por segundo enquanto houver fix. Retorna true se gravou.
+bool geoRecTick() {
+    if (!geoRec || gpsCurrentState() != GpsState::Fix) return false;
+    if (geoLastLogMs != 0 && millis() - geoLastLogMs < GEO_LOG_PERIOD_MS) return false;
+    geoLastLogMs = millis();
+    if (!geoFileOpen && !geoOpenFile()) {
+        geoErr = "ERRO AO CRIAR ARQUIVO";
+        geoRec = false;
+        return true;
+    }
+    char line[96];
+    geo_log_line(line, sizeof(line), gps.time.hour(), gps.time.minute(), gps.time.second(),
+                 gps.location.lat(), gps.location.lng(), gps.altitude.meters(),
+                 gps.satellites.value(), gps.hdop.hdop());
+    if (geoFile.println(line) == 0) {
+        geoErr = "ERRO DE ESCRITA NO SD";
+        geoRecStop();
+        return true;
+    }
+    geoPoints++;
+    if (millis() - geoLastFlushMs >= GEO_LOG_FLUSH_MS) {
+        geoFile.flush();
+        geoLastFlushMs = millis();
+    }
+    return true;
+}
+
 // Faixa de texto do GPS na tela Geo (redesenhada ~1x/s).
 void drawGpsInfo() {
     char line[64];
-    tft.fillRect(0, 18, 320, 26, TFT_BLACK);
-    // repoe a grade e o topo do radar apagados pela faixa
-    for (int gx = 0; gx < 320; gx += 32) tft.drawFastVLine(gx, 18, 26, 0x0200);
-    tft.drawFastHLine(0, 32, 320, 0x0200);
-    tft.drawCircle(160, 120, 90, 0x03E0);
+    clearGeoBand(18, 26);
     tft.setTextDatum(TL_DATUM);
     tft.setTextSize(1);
     tft.setTextColor(0x07E0);
@@ -530,40 +675,54 @@ void drawGpsInfo() {
     tft.drawString(line, 8, 34);
 }
 
-void runGeoRuViewApp() {
+void drawGeoScreen() {
     tft.fillScreen(TFT_BLACK);
-    // Grade tática de radar/mapa
-    for (int x = 0; x < 320; x += 32) tft.drawFastVLine(x, 0, 240, 0x0200);
-    for (int y = 0; y < 240; y += 32) tft.drawFastHLine(0, y, 320, 0x0200);
-
-    tft.drawCircle(160, 120, 45, 0x07E0);
-    tft.drawCircle(160, 120, 90, 0x03E0);
-    tft.fillCircle(160, 120, 3, TFT_RED);
-
+    clearGeoBand(0, 240);  // grade tatica + radar
     tft.setTextDatum(TL_DATUM);
     tft.setTextSize(1);
     tft.setTextColor(0x07E0);
     tft.drawString("GEO EXPLOIT // RUVIEW RADAR", 8, 8);
+    drawGeoButtons();
+    drawGpsInfo();
+    drawRecStatus();
+}
 
-    // Botao "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
-    launcher_exit_draw(drawExitButton);
-
-    uint32_t lastGpsDraw = 0;
-    bool firstDraw = true;
+void runGeoRuViewApp() {
+    drawGeoScreen();
+    uint32_t lastGpsDraw = millis();
     while (currentState == STATE_GEO_RUVIEW) {
         gpsPoll();
-        if (firstDraw || millis() - lastGpsDraw >= 1000) {
-            firstDraw = false;
+        if (geoRecTick()) {
+            if (!geoRec) drawGeoButtons();  // parou por erro
+            drawRecStatus();
+        }
+        if (millis() - lastGpsDraw >= 1000) {
             lastGpsDraw = millis();
             drawGpsInfo();
         }
         uint16_t x, y;
         if (takeTap(&x, &y)) {
             if (exit_hit(x, y)) {
+                geoRecStop();
                 currentState = STATE_LAUNCHER_MENU;
+                break;
+            }
+            if (rect_hit(x, y, REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (geoRec) geoRecStop();
+                else geoRecStart();
+                drawGeoButtons();
+                drawRecStatus();
+            } else if (rect_hit(x, y, HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                geoRecStop();
+                currentState = STATE_HISTORY;
                 break;
             }
         }
         idle(30);
     }
+}
+
+// Historico (implementado na proxima etapa): por enquanto so volta a tela Geo.
+void runHistoryApp() {
+    currentState = STATE_GEO_RUVIEW;
 }
