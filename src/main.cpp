@@ -11,6 +11,7 @@
 #include "launcher_exit.h"
 #include <TinyGPSPlus.h>
 #include "gps_logic.h"
+#include "rf_check.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -276,6 +277,38 @@ void typeLine(const char* text, uint16_t color, int yPos) {
     }
 }
 
+uint16_t rfColor(ChipCheck c) {
+    if (c == ChipCheck::Ok) return 0x07E0;
+    return c == ChipCheck::Absent ? TFT_RED : TFT_YELLOW;
+}
+
+// Le o VERSION do CC1101 (0x00/0xFF = nada respondendo).
+uint8_t rfReadCc1101Version() {
+    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    digitalWrite(PIN_CC1101_CS, LOW);
+    // O CC1101 baixa o MISO quando o oscilador esta pronto.
+    uint32_t t0 = millis();
+    while (digitalRead(PIN_SPI_MISO) == HIGH && millis() - t0 < 10) {}
+    SPI.transfer(CC1101_READ_VERSION);
+    uint8_t v = SPI.transfer(0x00);
+    digitalWrite(PIN_CC1101_CS, HIGH);
+    SPI.endTransaction();
+    return v;
+}
+
+// Le o SETUP_AW do NRF24L01 (reset = 0x03).
+uint8_t rfReadNrf24SetupAw() {
+    pinMode(PIN_NRF24_CE, OUTPUT);
+    digitalWrite(PIN_NRF24_CE, LOW);
+    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    digitalWrite(PIN_NRF24_CS, LOW);
+    SPI.transfer(NRF24_READ_SETUP_AW);
+    uint8_t v = SPI.transfer(0xFF);
+    digitalWrite(PIN_NRF24_CS, HIGH);
+    SPI.endTransaction();
+    return v;
+}
+
 void runHardwareDiagnostics() {
     tft.fillScreen(TFT_BLACK);
     typeLine("> EXEC POST_DIAGNOSTIC.SH...", 0x07E0, 14);
@@ -292,19 +325,24 @@ void runHardwareDiagnostics() {
     typeLine(hwStatus.pn532 ? "[OK]   PN532 NFC/RFID (I2C)" : "[FAIL] PN532 NOT RESPONDING",
              hwStatus.pn532 ? 0x07E0 : TFT_RED, 60);
 
-    // 3. Teste SPI CC1101 (Leitura básica de registrador)
-    digitalWrite(PIN_CC1101_CS, LOW);
-    delay(5);
-    hwStatus.cc1101 = (digitalRead(PIN_SPI_MISO) == LOW);
-    digitalWrite(PIN_CC1101_CS, HIGH);
-    typeLine(hwStatus.cc1101 ? "[OK]   CC1101 SUB-GHZ RF" : "[WARN] CC1101 CHECK WIRING",
-             hwStatus.cc1101 ? 0x07E0 : TFT_YELLOW, 82);
+    // 3. CC1101: le o registrador VERSION pelo SPI
+    char rfLine[48];
+    uint8_t ccVer = rfReadCc1101Version();
+    ChipCheck cc = cc1101_check(ccVer);
+    hwStatus.cc1101 = (cc == ChipCheck::Ok);
+    if (cc == ChipCheck::Ok) snprintf(rfLine, sizeof(rfLine), "[OK]   CC1101 433MHZ (VER 0x%02X)", ccVer);
+    else if (cc == ChipCheck::Absent) snprintf(rfLine, sizeof(rfLine), "[FAIL] CC1101 NAO RESPONDE");
+    else snprintf(rfLine, sizeof(rfLine), "[WARN] CC1101 RESPOSTA 0x%02X", ccVer);
+    typeLine(rfLine, rfColor(cc), 82);
 
-    // 4. Teste SPI NRF24L01
-    pinMode(PIN_NRF24_CE, OUTPUT);
-    digitalWrite(PIN_NRF24_CE, LOW);
-    hwStatus.nrf24 = true; // Substituir por radio.isChipConnected() quando conectado
-    typeLine("[OK]   NRF24L01+PA+LNA 2.4G", 0x07E0, 104);
+    // 4. NRF24L01: le o registrador SETUP_AW pelo SPI
+    uint8_t aw = rfReadNrf24SetupAw();
+    ChipCheck nrf = nrf24_check(aw);
+    hwStatus.nrf24 = (nrf == ChipCheck::Ok);
+    if (nrf == ChipCheck::Ok) snprintf(rfLine, sizeof(rfLine), "[OK]   NRF24L01+PA+LNA 2.4G");
+    else if (nrf == ChipCheck::Absent) snprintf(rfLine, sizeof(rfLine), "[FAIL] NRF24 NAO RESPONDE");
+    else snprintf(rfLine, sizeof(rfLine), "[WARN] NRF24 RESPOSTA 0x%02X", aw);
+    typeLine(rfLine, rfColor(nrf), 104);
 
     // 5. Teste UART GPS NEO-M8N: espera uma sentenca NMEA valida (checksum ok).
     // Fix de satelite nao e exigido aqui (pode levar minutos a frio).
