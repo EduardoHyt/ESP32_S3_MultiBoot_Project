@@ -40,10 +40,10 @@ O mapa de memória suporta vários sistemas independentes coexistindo na Flash (
 
 ### B. Interface Gráfica (UI/UX) & Segurança
 * **Tela de Bloqueio Matrix:** Chuva de caracteres estilo Matrix rodando continuamente, com teclado numérico sem bordas e autenticação por PIN mestre (`1337`).
-* **Diagnóstico de Hardware em Tempo Real (POST):** Rotina `POST_DIAGNOSTIC.SH` executada logo após o desbloqueio, testando linha a linha (com efeito máquina de escrever) o MicroSD, PN532 (I2C), CC1101 (SPI), NRF24L01, GPS NEO-M8N (espera sentença NMEA real) e touch FT6336. Os testes de CC1101 e NRF24 ainda são simulados.
+* **Diagnóstico de Hardware em Tempo Real (POST):** Rotina `POST_DIAGNOSTIC.SH` executada logo após o desbloqueio, testando linha a linha (com efeito máquina de escrever) o MicroSD, PN532 (I2C), CC1101 (SPI), NRF24L01, GPS NEO-M8N (espera sentença NMEA real) e touch FT6336. CC1101 (registrador VERSION) e NRF24 (SETUP_AW) são lidos de verdade pelo SPI.
 * **Seletor Multi-Boot Customizado:** Grid 2x2 flutuante sobre o fundo Matrix com as identidades visuais personalizadas (**Bruce**, **Ghost ESP**, **Marauder** e **Hacker Map / Geo Exploit**) e botões `(i)` individuais que abrem um modal com as especificações e partição de cada firmware.
 * **Navegação Unificada:** Botão discreto **"sair"** no canto inferior direito. Nos firmwares (`launcher_exit.h`) ele reinicia direto no Launcher (`ota_0`). Reinício por software vai direto ao menu, sem senha nem POST.
-* **Geo Exploit / RuView:** GPS NEO-M8N lido ao vivo (estado, satélites, hora UTC, lat/lon).
+* **Geo Exploit / RuView:** GPS NEO-M8N lido ao vivo (estado, satélites, hora UTC, lat/lon). Botão **REC** grava o trajeto em `/geo/*.csv` e **HIST** lista varreduras antigas (trajetos do launcher e wardriving WiGLE do Marauder/Bruce) com resumo e desenho dos pontos.
 * **Pipeline de Conversão de Assets:** Script Python (`convert_icons.py`) pronto para converter os ícones originais em arrays `RGB565` com transparência (Chroma Key) para renderização nativa na biblioteca `TFT_eSPI`.
 
 ---
@@ -58,13 +58,14 @@ O mapa de memória suporta vários sistemas independentes coexistindo na Flash (
 
 ### Fase 2: Integração dos Binários Multi-Boot
 - [ ] Compilar ou obter os binários (`.bin`) do **Bruce**, **Marauder** e **Ghost ESP** ajustados para a pinagem unificada (`pinout_config.h`).
-- [ ] Realizar o flash de cada firmware em seu respectivo endereço de partição (`app1`, `app2`, `app3`) utilizando o `esptool.py`.
+- [ ] Realizar o flash de cada firmware em seu respectivo endereço de partição (`app1`, `app2`, `app3`) com `tools/flash_firmwares.py` (confere chip e tamanho).
 - [ ] Validar a troca de partição via `esp_ota_set_boot_partition()` e o retorno ao Launcher principal.
 - [ ] Embutir `launcher_exit.h` (botão "sair") em cada firmware, usando o driver de touch capacitivo de cada um.
 
 ### Fase 3: Expansão do Módulo Customizado (Geo Exploit & RuView)
 - [ ] **Renderizador de Mapas Offline:** Implementar leitura de tiles de mapa (formato `.bmp` ou binário indexado) salvos no cartão MicroSD, cruzando com as coordenadas NMEA do GPS **NEO-M8N**.
-- [ ] **Plotagem de Wardriving:** Ler os arquivos `.csv` gerados pelo Marauder na pasta `/wardriving` do SD e plotar os pontos de acesso Wi-Fi/BLE diretamente sobre o mapa na tela TFT, coloridos por nível de segurança (Open, WEP, WPA2/WPA3).
+- [x] Gravação de trajeto e histórico com desenho simples dos pontos (sem mapa de fundo).
+- [ ] **Plotagem de Wardriving:** Ler os arquivos de wardriving (WiGLE) gerados pelo Marauder/Bruce no SD e plotar os pontos de acesso Wi-Fi/BLE diretamente sobre o mapa na tela TFT, coloridos por nível de segurança (Open, WEP, WPA2/WPA3).
 - [ ] **Radar RuView:** Aprimorar o scanner passivo BLE/Wi-Fi com estimativa de distância por RSSI e alerta sonoro/visual de proximidade.
 
 ### Fase 4: Acabamento de Hardware (PCB & Case)

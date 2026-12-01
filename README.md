@@ -8,7 +8,11 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
 - `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532 + touch FT6336), UART (GPS NEO-M8N) e IR.
 - `include/ft6336.h` + `include/touch_logic.h`: Driver próprio do touch capacitivo FT6336.
 - `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).
-- `include/gps_logic.h`: Estado do GPS (`SEM DADOS` / `BUSCANDO SATS` / `FIX OK`).
+- `include/gps_logic.h`: Estado do GPS (`SEM DADOS` / `BUSCANDO SATS` / `FIX OK`) e linha de status da tela Geo.
+- `include/geo_log.h`: Gravação do trajeto (nome do arquivo, formato da linha, distância).
+- `include/history_logic.h`: Histórico (reconhece os arquivos, lê lat/lon, desenha na tela).
+- `include/rf_check.h`: Interpretação das leituras do CC1101 e do NRF24 no POST.
+- `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
 - `tools/convert_icons.py`: Script Python para converter suas imagens originais (`.png`/`.jpg`) nos arrays `RGB565` exatos para a tela TFT.
@@ -42,8 +46,27 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
 - No POST aparece `[OK] GPS NMEA` se chegou uma sentença válida em até 1,5 s e `[FAIL] GPS NO DATA` se não chegou (verifique fiação e alimentação). O fix de satélite não é exigido no POST.
 - A tela Geo mostra estado, satélites, hora UTC e lat/lon, atualizados a cada ~1 s. Para conseguir fix, teste perto de uma janela ou ao ar livre.
 
+## Gravação do trajeto (REC) e histórico (HIST)
+- Na tela Geo, **REC** (canto inferior esquerdo) liga/desliga a gravação. Só grava com fix: um ponto por segundo em `/geo/AAAAMMDD_HHMMSS.csv` (hora UTC), colunas `utc,lat,lon,alt_m,sats,hdop`. O arquivo é salvo no cartão a cada 5 s, então desligar pela chave perde no máximo os últimos segundos.
+- **HIST** abre a lista de varreduras do cartão: trajetos do launcher `[GEO]` e wardriving no formato WiGLE `[WIG]` (Marauder/Bruce). Procura `.csv`/`.log` na raiz e nas pastas de 1º nível e reconhece pelo conteúdo, então não importa a pasta onde cada firmware grava.
+- Tocar num item mostra pontos/redes, início e fim, distância (trajeto) e o desenho dos pontos. "sair" volta.
+- Os arquivos também abrem no PC (Excel) e os de wardriving podem ser enviados ao wigle.net.
+
+## POST dos rádios
+- **CC1101:** lê o registrador VERSION. `[OK]` com a versão, `[FAIL] NAO RESPONDE` (0x00/0xFF: fiação, CS ou alimentação) ou `[WARN] RESPOSTA 0x..` (algo respondeu, mas não parece um CC1101).
+- **NRF24L01:** lê o registrador SETUP_AW (1..3 = ok), com as mesmas três saídas.
+
+## Gravar os firmwares nas partições
+```bash
+pio run -e esp32-s3-devkitc-1 -t upload      # launcher (ota_0) + bootloader + tabela
+python tools/flash_firmwares.py --port COM5 --bruce bruce.bin --ghost ghost.bin --marauder marauder.bin
+python tools/flash_firmwares.py --port COM5 --marauder marauder.bin --dry-run   # só confere
+```
+O script lê os endereços do `partitions.csv` (`app1` Bruce, `app2` Ghost, `app3` Marauder), recusa imagem de outro chip ou maior que a partição e aceita imagem "merged" (extrai só o app). Atenção: cada firmware precisa ter sido compilado para ESP32-S3 com a pinagem deste projeto.
+
 ## Testes
 ```bash
-pio test -e native     # lógica de touch, botão sair e GPS (precisa de gcc no PC)
+pio test -e native     # lógica de touch, sair, GPS, gravação, histórico e rádios (precisa de gcc no PC)
+python -m unittest discover -s tools -p "test_*.py"   # script de gravação
 pio run -e esp32-s3-devkitc-1
 ```
