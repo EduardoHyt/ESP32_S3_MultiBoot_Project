@@ -9,6 +9,8 @@
 #include "icons_placeholder.h"
 #include "ft6336.h"
 #include "launcher_exit.h"
+#include <TinyGPSPlus.h>
+#include "gps_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -40,6 +42,11 @@ struct HardwareStatus {
 };
 HardwareStatus hwStatus;
 
+// GPS NEO-M8N (UART1)
+TinyGPSPlus gps;
+uint32_t gpsLastSentenceMs = 0;
+void gpsPoll();
+
 // Protótipos
 void initMatrix();
 void updateMatrix();
@@ -52,6 +59,8 @@ void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
+void drawGpsInfo();
+GpsState gpsCurrentState();
 
 void setup() {
     Serial.begin(115200);
@@ -68,6 +77,10 @@ void setup() {
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     hwStatus.touch = ft6336_begin(Wire, PIN_TOUCH_RST);
+
+    // GPS sempre ativo, inclusive quando o boot pula o diagnostico
+    Serial1.setRxBufferSize(1024);
+    Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
 
     tft.init();
     tft.setRotation(1); // Paisagem 320x240
@@ -92,7 +105,23 @@ void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* labe
     tft.drawString(label, x + w / 2, y + h / 2);
 }
 
+// Consome tudo que chegou do GPS sem bloquear.
+void gpsPoll() {
+    static uint32_t lastChecksumOk = 0;
+    while (Serial1.available() > 0) gps.encode(Serial1.read());
+    if (gps.passedChecksum() != lastChecksumOk) {
+        lastChecksumOk = gps.passedChecksum();
+        gpsLastSentenceMs = millis();
+    }
+}
+
+GpsState gpsCurrentState() {
+    return gps_state(gps.passedChecksum(), millis() - gpsLastSentenceMs,
+                     gps.location.isValid(), gps.location.age());
+}
+
 void loop() {
+    gpsPoll();
     uint16_t x = 0, y = 0;
     bool touched = ft6336_tap(&x, &y);
 
@@ -247,15 +276,24 @@ void runHardwareDiagnostics() {
     hwStatus.nrf24 = true; // Substituir por radio.isChipConnected() quando conectado
     typeLine("[OK]   NRF24L01+PA+LNA 2.4G", 0x07E0, 104);
 
-    // 5. Teste UART GPS NEO-M8N
-    Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
-    delay(200);
-    hwStatus.gps = (Serial1.available() > 0);
-    typeLine(hwStatus.gps ? "[OK]   UBLOX NEO-M8N GPS" : "[WARN] GPS SEARCHING SATS...",
-             hwStatus.gps ? 0x07E0 : TFT_YELLOW, 126);
+    // 5. Teste UART GPS NEO-M8N: espera uma sentenca NMEA valida (checksum ok).
+    // Fix de satelite nao e exigido aqui (pode levar minutos a frio).
+    uint32_t checksumBefore = gps.passedChecksum();
+    uint32_t gpsStart = millis();
+    while (millis() - gpsStart < GPS_POST_WINDOW_MS && gps.passedChecksum() == checksumBefore) {
+        gpsPoll();
+        delay(10);
+    }
+    hwStatus.gps = gps.passedChecksum() != checksumBefore;
+    typeLine(hwStatus.gps ? "[OK]   GPS NMEA" : "[FAIL] GPS NO DATA",
+             hwStatus.gps ? 0x07E0 : TFT_RED, 126);
+
+    // 6. Touch capacitivo FT6336 (detectado no setup)
+    typeLine(hwStatus.touch ? "[OK]   TOUCH FT6336" : "[FAIL] TOUCH FT6336",
+             hwStatus.touch ? 0x07E0 : TFT_RED, 148);
 
     delay(400);
-    typeLine("> BOOTING MULTI-BOOT MATRIX UI...", TFT_CYAN, 165);
+    typeLine("> BOOTING MULTI-BOOT MATRIX UI...", TFT_CYAN, 176);
     delay(900);
 
     currentState = STATE_LAUNCHER_MENU;
@@ -395,6 +433,31 @@ void launchPartition(const char* label) {
     }
 }
 
+// Faixa de texto do GPS na tela Geo (redesenhada ~1x/s).
+void drawGpsInfo() {
+    char line[64];
+    tft.fillRect(0, 18, 320, 26, TFT_BLACK);
+    tft.drawCircle(160, 120, 90, 0x03E0);  // repoe o topo do radar apagado pela faixa
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+
+    char sats[8] = "--";
+    if (gps.satellites.isValid()) snprintf(sats, sizeof(sats), "%lu", (unsigned long)gps.satellites.value());
+    char hhmmss[12] = "--:--:--";
+    if (gps.time.isValid())
+        snprintf(hhmmss, sizeof(hhmmss), "%02u:%02u:%02u", gps.time.hour(), gps.time.minute(), gps.time.second());
+    GpsState st = gpsCurrentState();
+    snprintf(line, sizeof(line), "GPS: %s   SATS: %s   %s UTC", gps_state_label(st), sats, hhmmss);
+    tft.drawString(line, 8, 22);
+
+    if (st == GpsState::Fix)
+        snprintf(line, sizeof(line), "LAT %.6f   LON %.6f", gps.location.lat(), gps.location.lng());
+    else
+        snprintf(line, sizeof(line), "LAT --   LON --");
+    tft.drawString(line, 8, 34);
+}
+
 void runGeoRuViewApp() {
     tft.fillScreen(TFT_BLACK);
     // Grade tática de radar/mapa
@@ -409,12 +472,19 @@ void runGeoRuViewApp() {
     tft.setTextSize(1);
     tft.setTextColor(0x07E0);
     tft.drawString("GEO EXPLOIT // RUVIEW RADAR", 8, 8);
-    tft.drawString("GPS: NEO-M8N ACTIVE | SD MAP READY", 8, 22);
 
     // Botao "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
 
+    uint32_t lastGpsDraw = 0;
+    bool firstDraw = true;
     while (currentState == STATE_GEO_RUVIEW) {
+        gpsPoll();
+        if (firstDraw || millis() - lastGpsDraw >= 1000) {
+            firstDraw = false;
+            lastGpsDraw = millis();
+            drawGpsInfo();
+        }
         uint16_t x, y;
         if (ft6336_tap(&x, &y)) {
             if (exit_hit(x, y)) {
