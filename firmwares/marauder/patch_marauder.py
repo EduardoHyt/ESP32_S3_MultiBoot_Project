@@ -22,6 +22,9 @@ ALIAS = """  // Cyber-Deck (multi-boot): ESP32-S3 N16R8 + ILI9341 2.8" + FT6336.
   #ifdef MARAUDER_CYBERDECK
     #define MARAUDER_CYD_GUITION
     #define MARAUDER_CYBERDECK_OVERRIDE
+    // A CYD compila no core 2.0.11; aqui e o core 3.x (como as placas S3 do Marauder).
+    #define HAS_IDF_3
+    #define HAS_NIMBLE_2
   #endif
   //// END BOARD TARGETS"""
 
