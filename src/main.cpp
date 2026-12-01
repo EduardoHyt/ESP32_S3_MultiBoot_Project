@@ -13,6 +13,7 @@
 #include "gps_logic.h"
 #include "rf_check.h"
 #include "geo_log.h"
+#include "history_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -722,7 +723,284 @@ void runGeoRuViewApp() {
     }
 }
 
-// Historico (implementado na proxima etapa): por enquanto so volta a tela Geo.
+// ---------- Historico: varreduras antigas no SD ----------
+
+const int HIST_MAX = 64;
+const int HIST_ROWS = 8;
+const int16_t HIST_LIST_Y = 24;
+const int16_t HIST_ROW_H = 22;
+const int16_t HIST_UP_X = 4;
+const int16_t HIST_DOWN_X = 64;
+
+struct HistEntry {
+    char path[72];
+    LogKind kind;
+    uint32_t size;
+};
+HistEntry histList[HIST_MAX];
+int histCount = 0;
+int histTop = 0;
+bool histTruncated = false;  // havia mais arquivos que HIST_MAX
+
+// Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD).
+// Linhas maiores que o buffer de saida sao cortadas e o resto e descartado.
+struct LineReader {
+    File& f;
+    uint8_t buf[512];
+    int pos = 0;
+    int len = 0;
+    explicit LineReader(File& file) : f(file) {}
+    bool next(char* out, size_t n) {
+        size_t used = 0;
+        bool gotAny = false;
+        while (true) {
+            if (pos >= len) {
+                len = f.read(buf, sizeof(buf));
+                pos = 0;
+                if (len <= 0) {
+                    len = 0;
+                    out[used] = '\0';
+                    return gotAny;
+                }
+            }
+            char c = (char)buf[pos++];
+            gotAny = true;
+            if (c == '\n') break;
+            if (c != '\r' && used + 1 < n) out[used++] = c;
+        }
+        out[used] = '\0';
+        return true;
+    }
+};
+
+void histConsider(File& f) {
+    const char* path = f.path();
+    // Atalho: sem extensao .csv/.log nem abre (history_classify com cabecalho WiGLE so checa o nome).
+    if (history_classify(path, "WigleWifi") == LogKind::None) return;
+    char first[96];
+    LineReader r(f);
+    if (!r.next(first, sizeof(first))) first[0] = '\0';
+    LogKind kind = history_classify(path, first);
+    if (kind == LogKind::None) return;
+    if (histCount >= HIST_MAX) { histTruncated = true; return; }
+    HistEntry& e = histList[histCount++];
+    strncpy(e.path, path, sizeof(e.path) - 1);
+    e.path[sizeof(e.path) - 1] = '\0';
+    e.kind = kind;
+    e.size = f.size();
+}
+
+// Raiz do SD e subpastas de 1o nivel.
+void scanHistory() {
+    histCount = 0;
+    histTop = 0;
+    histTruncated = false;
+    if (!ensureSd()) return;
+    File root = SD.open("/");
+    if (!root) return;
+    for (File f = root.openNextFile(); f; f = root.openNextFile()) {
+        gpsPoll();
+        if (f.isDirectory()) {
+            for (File g = f.openNextFile(); g; g = f.openNextFile()) {
+                if (!g.isDirectory()) histConsider(g);
+                g.close();
+            }
+        } else {
+            histConsider(f);
+        }
+        f.close();
+    }
+    root.close();
+    // Ordenacao por insercao (no maximo 64 itens).
+    for (int i = 1; i < histCount; i++) {
+        HistEntry tmp = histList[i];
+        int j = i - 1;
+        while (j >= 0 && history_before(tmp.path, tmp.kind, histList[j].path, histList[j].kind)) {
+            histList[j + 1] = histList[j];
+            j--;
+        }
+        histList[j + 1] = tmp;
+    }
+}
+
+void formatSize(char* out, size_t n, uint32_t bytes) {
+    if (bytes < 1024) snprintf(out, n, "%luB", (unsigned long)bytes);
+    else if (bytes < 1024UL * 1024) snprintf(out, n, "%luKB", (unsigned long)(bytes / 1024));
+    else snprintf(out, n, "%.1fMB", bytes / 1048576.0);
+}
+
+void drawHistoryList() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(0x07E0);
+    char line[64];
+    snprintf(line, sizeof(line), "HISTORICO // %d ARQUIVO%s%s", histCount, histCount == 1 ? "" : "S",
+             histTruncated ? " (LIMITE)" : "");
+    tft.drawString(line, 8, 6);
+    tft.drawFastHLine(0, 18, 320, 0x07E0);
+
+    if (!hwStatus.sdCard) {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("SEM CARTAO SD", 8, 40);
+    } else if (histCount == 0) {
+        tft.setTextColor(0x03E0);
+        tft.drawString("NENHUMA VARREDURA ENCONTRADA.", 8, 40);
+        tft.drawString("USE O REC NA TELA GEO PARA GRAVAR.", 8, 56);
+    }
+
+    for (int i = 0; i < HIST_ROWS && histTop + i < histCount; i++) {
+        const HistEntry& e = histList[histTop + i];
+        int16_t y = HIST_LIST_Y + i * HIST_ROW_H;
+        bool geo = e.kind == LogKind::GeoTrack;
+        tft.setTextDatum(TL_DATUM);
+        tft.setTextColor(geo ? 0x07E0 : TFT_CYAN);
+        snprintf(line, sizeof(line), "%s %.42s", geo ? "[GEO]" : "[WIG]", e.path);
+        tft.drawString(line, 8, y + 7);
+        char sz[12];
+        formatSize(sz, sizeof(sz), e.size);
+        tft.setTextDatum(TR_DATUM);
+        tft.drawString(sz, 312, y + 7);
+        tft.drawFastHLine(8, y + HIST_ROW_H - 1, 304, 0x0200);
+    }
+
+    drawButton(HIST_UP_X, "ACIMA", histTop > 0 ? 0x07E0 : 0x0200);
+    drawButton(HIST_DOWN_X, "ABAIXO", histTop + HIST_ROWS < histCount ? 0x07E0 : 0x0200);
+    launcher_exit_draw(drawExitButton);
+}
+
+// Detalhe: le o arquivo (2 passadas: resumo/limites, depois desenho) e espera "sair".
+void showHistoryDetail(const HistEntry& e) {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(0x07E0);
+    char line[96];
+    snprintf(line, sizeof(line), "%.50s", e.path);
+    tft.drawString(line, 8, 4);
+    tft.drawString("LENDO...", 8, 18);
+
+    File f = SD.open(e.path);
+    if (!f) {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("ERRO AO ABRIR O ARQUIVO", 8, 32);
+    }
+
+    bool geo = e.kind == LogKind::GeoTrack;
+    uint32_t rows = 0, points = 0;
+    double dist = 0, prevLat = 0, prevLon = 0;
+    char firstT[24] = "--", lastT[24] = "--";
+    GeoBox box;
+    char buf[256];
+    if (f) {
+        LineReader r(f);
+        while (r.next(buf, sizeof(buf))) {
+            if ((rows & 0xFF) == 0) gpsPoll();
+            if (buf[0] == '\0' || strncmp(buf, "utc,", 4) == 0 || strncmp(buf, "WigleWifi", 9) == 0 ||
+                strncmp(buf, "MAC,", 4) == 0)
+                continue;  // cabecalhos e linhas vazias
+            rows++;
+            double lat, lon;
+            if (!history_point(e.kind, buf, &lat, &lon)) continue;
+            if (points > 0 && geo) dist += geo_distance_m(prevLat, prevLon, lat, lon);
+            prevLat = lat;
+            prevLon = lon;
+            points++;
+            box_add(box, lat, lon);
+            char t[24];
+            if (csv_field(buf, geo ? 0 : 3, t, sizeof(t))) {
+                if (points == 1) strcpy(firstT, t);
+                strcpy(lastT, t);
+            }
+        }
+    }
+
+    tft.fillRect(0, 14, 320, 28, TFT_BLACK);
+    tft.setTextColor(0x07E0);
+    if (geo) snprintf(line, sizeof(line), "PONTOS: %lu   DISTANCIA: %.2f KM", (unsigned long)points, dist / 1000.0);
+    else snprintf(line, sizeof(line), "REDES: %lu   COM POSICAO: %lu", (unsigned long)rows, (unsigned long)points);
+    tft.drawString(line, 8, 18);
+    snprintf(line, sizeof(line), "INICIO %s   FIM %s", firstT, lastT);
+    tft.drawString(line, 8, 30);
+
+    // Desenho dos pontos
+    const int16_t mx = 8, my = 44, mw = 304, mh = 168;
+    tft.drawRect(mx - 1, my - 1, mw + 2, mh + 2, 0x0200);
+    if (f && box.any) {
+        f.seek(0);
+        LineReader r(f);
+        bool havePrev = false;
+        int16_t ppx = 0, ppy = 0;
+        uint32_t n = 0;
+        while (r.next(buf, sizeof(buf))) {
+            if ((++n & 0xFF) == 0) gpsPoll();
+            double lat, lon;
+            if (!history_point(e.kind, buf, &lat, &lon)) continue;
+            int16_t px, py;
+            if (!box_to_screen(box, lat, lon, mx, my, mw, mh, &px, &py)) continue;
+            if (geo) {
+                if (havePrev) tft.drawLine(ppx, ppy, px, py, 0x07E0);
+                else tft.fillCircle(px, py, 3, TFT_CYAN);  // inicio
+                ppx = px;
+                ppy = py;
+                havePrev = true;
+            } else {
+                tft.drawPixel(px, py, TFT_CYAN);
+            }
+        }
+        if (geo && havePrev) tft.fillCircle(ppx, ppy, 3, TFT_RED);  // fim
+    } else if (f) {
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(0x03E0);
+        tft.drawString("SEM PONTOS COM POSICAO", mx + mw / 2, my + mh / 2);
+    }
+    if (f) f.close();
+
+    launcher_exit_draw(drawExitButton);
+    tapLatch = TapLatch();
+    uint16_t x, y;
+    while (true) {
+        if (takeTap(&x, &y) && exit_hit(x, y)) break;
+        idle(30, false);
+    }
+}
+
 void runHistoryApp() {
-    currentState = STATE_GEO_RUVIEW;
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("PROCURANDO VARREDURAS NO SD...", 160, 120);
+    scanHistory();
+    drawHistoryList();
+    tapLatch = TapLatch();
+    while (currentState == STATE_HISTORY) {
+        gpsPoll();
+        uint16_t x, y;
+        if (takeTap(&x, &y)) {
+            if (exit_hit(x, y)) {
+                currentState = STATE_GEO_RUVIEW;
+                break;
+            }
+            if (rect_hit(x, y, HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (histTop > 0) {
+                    histTop = histTop >= HIST_ROWS ? histTop - HIST_ROWS : 0;
+                    drawHistoryList();
+                }
+            } else if (rect_hit(x, y, HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (histTop + HIST_ROWS < histCount) {
+                    histTop += HIST_ROWS;
+                    drawHistoryList();
+                }
+            } else if (y >= HIST_LIST_Y && y < HIST_LIST_Y + HIST_ROWS * HIST_ROW_H) {
+                int idx = histTop + (y - HIST_LIST_Y) / HIST_ROW_H;
+                if (idx < histCount) {
+                    showHistoryDetail(histList[idx]);
+                    drawHistoryList();
+                    tapLatch = TapLatch();
+                }
+            }
+        }
+        idle(30);
+    }
 }

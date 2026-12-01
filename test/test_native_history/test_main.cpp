@@ -1,0 +1,139 @@
+#include <unity.h>
+#include "history_logic.h"
+
+void setUp() {}
+void tearDown() {}
+
+static const char* WIGLE_HDR = "WigleWifi-1.4,appRelease=1.0,model=Marauder";
+
+void test_classify_geo_track() {
+    TEST_ASSERT_TRUE(history_classify("20261130_143205.csv", "utc,lat,lon,alt_m,sats,hdop") == LogKind::GeoTrack);
+}
+void test_classify_wigle_by_header() {
+    TEST_ASSERT_TRUE(history_classify("scan.csv", WIGLE_HDR) == LogKind::Wigle);
+}
+void test_classify_wigle_by_name() {
+    TEST_ASSERT_TRUE(history_classify("wardrive_3.log", "MAC,SSID,AuthMode") == LogKind::Wigle);
+    TEST_ASSERT_TRUE(history_classify("/marauder/WARDRIVE_0.LOG", "") == LogKind::Wigle);
+}
+void test_classify_other_files() {
+    TEST_ASSERT_TRUE(history_classify("capture.pcap", WIGLE_HDR) == LogKind::None);
+    TEST_ASSERT_TRUE(history_classify("notas.csv", "a,b,c") == LogKind::None);
+    TEST_ASSERT_TRUE(history_classify("wardrive", "") == LogKind::None);
+}
+
+void test_csv_field_plain() {
+    char f[32];
+    TEST_ASSERT_TRUE(csv_field("a,bb,ccc", 1, f, sizeof(f)));
+    TEST_ASSERT_EQUAL_STRING("bb", f);
+    TEST_ASSERT_TRUE(csv_field("a,bb,ccc", 2, f, sizeof(f)));
+    TEST_ASSERT_EQUAL_STRING("ccc", f);
+    TEST_ASSERT_FALSE(csv_field("a,bb,ccc", 3, f, sizeof(f)));
+}
+void test_csv_field_quoted_comma_and_quote() {
+    char f[32];
+    const char* line = "AA:BB,\"Cafe, \"\"Wifi\"\"\",WPA2,x";
+    TEST_ASSERT_TRUE(csv_field(line, 1, f, sizeof(f)));
+    TEST_ASSERT_EQUAL_STRING("Cafe, \"Wifi\"", f);
+    TEST_ASSERT_TRUE(csv_field(line, 2, f, sizeof(f)));
+    TEST_ASSERT_EQUAL_STRING("WPA2", f);
+}
+void test_csv_field_strips_line_end() {
+    char f[32];
+    TEST_ASSERT_TRUE(csv_field("1,2,3\r\n", 2, f, sizeof(f)));
+    TEST_ASSERT_EQUAL_STRING("3", f);
+}
+
+void test_point_geo_track() {
+    double lat = 0, lon = 0;
+    TEST_ASSERT_TRUE(history_point(LogKind::GeoTrack, "14:32:05,-23.550520,-46.633308,760.0,8,1.2", &lat, &lon));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -23.55052, lat);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -46.633308, lon);
+}
+void test_point_wigle_with_quoted_ssid() {
+    double lat = 0, lon = 0;
+    const char* line = "AA:BB:CC:DD:EE:FF,\"Bar, do Ze\",[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,760,5,WIFI";
+    TEST_ASSERT_TRUE(history_point(LogKind::Wigle, line, &lat, &lon));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -23.5, lat);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -46.6, lon);
+}
+void test_point_rejects_header_cut_and_zero() {
+    double lat = 0, lon = 0;
+    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "utc,lat,lon,alt_m,sats,hdop", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,-23.55", &lat, &lon));     // linha cortada
+    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,-23.5x,-46.6", &lat, &lon)); // lixo
+    TEST_ASSERT_FALSE(history_point(LogKind::Wigle, "M,S,A,F,6,-70,0.000000,0.000000,0,0,WIFI", &lat, &lon));
+    TEST_ASSERT_FALSE(history_point(LogKind::GeoTrack, "14:32:05,95.0,10.0,1,1,1", &lat, &lon)); // fora do mundo
+    TEST_ASSERT_FALSE(history_point(LogKind::None, "14:32:05,-23.5,-46.6", &lat, &lon));
+}
+
+void test_box_corners() {
+    GeoBox b;
+    box_add(b, 0.0, 0.0);
+    box_add(b, 1.0, 1.0);
+    int16_t px, py;
+    // retangulo quadrado: lat cresce para cima (y menor), lon para a direita
+    TEST_ASSERT_TRUE(box_to_screen(b, 1.0, 0.0, 10, 20, 100, 100, &px, &py));
+    TEST_ASSERT_EQUAL_INT16(10, px);
+    TEST_ASSERT_EQUAL_INT16(20, py);
+    TEST_ASSERT_TRUE(box_to_screen(b, 0.0, 1.0, 10, 20, 100, 100, &px, &py));
+    TEST_ASSERT_EQUAL_INT16(109, px);
+    TEST_ASSERT_EQUAL_INT16(119, py);
+}
+void test_box_single_point_is_centered() {
+    GeoBox b;
+    box_add(b, -23.5, -46.6);
+    int16_t px, py;
+    TEST_ASSERT_TRUE(box_to_screen(b, -23.5, -46.6, 0, 0, 101, 51, &px, &py));
+    TEST_ASSERT_EQUAL_INT16(50, px);
+    TEST_ASSERT_EQUAL_INT16(25, py);
+}
+void test_box_keeps_aspect() {
+    GeoBox b;               // 2 graus de lon por 1 de lat no equador: largura manda
+    box_add(b, 0.0, 0.0);
+    box_add(b, 1.0, 2.0);
+    int16_t px, py;
+    TEST_ASSERT_TRUE(box_to_screen(b, 1.0, 2.0, 0, 0, 201, 201, &px, &py));
+    TEST_ASSERT_EQUAL_INT16(200, px);
+    TEST_ASSERT_EQUAL_INT16(50, py);   // altura usada = 100, centrada em 201
+}
+void test_box_empty_rejects() {
+    GeoBox b;
+    int16_t px, py;
+    TEST_ASSERT_FALSE(box_to_screen(b, 0, 0, 0, 0, 100, 100, &px, &py));
+}
+
+void test_order_geo_newest_first() {
+    TEST_ASSERT_TRUE(history_before("/geo/20261201_080000.csv", LogKind::GeoTrack, "/geo/20261130_143205.csv", LogKind::GeoTrack));
+    TEST_ASSERT_FALSE(history_before("/geo/20261130_143205.csv", LogKind::GeoTrack, "/geo/20261201_080000.csv", LogKind::GeoTrack));
+}
+void test_order_geo_before_wigle() {
+    TEST_ASSERT_TRUE(history_before("/geo/20261130_143205.csv", LogKind::GeoTrack, "/wardrive_9.log", LogKind::Wigle));
+    TEST_ASSERT_FALSE(history_before("/wardrive_9.log", LogKind::Wigle, "/geo/20261130_143205.csv", LogKind::GeoTrack));
+}
+void test_order_wigle_numeric() {
+    TEST_ASSERT_TRUE(history_before("/wardrive_10.log", LogKind::Wigle, "/wardrive_9.log", LogKind::Wigle));
+    TEST_ASSERT_FALSE(history_before("/wardrive_9.log", LogKind::Wigle, "/wardrive_10.log", LogKind::Wigle));
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_classify_geo_track);
+    RUN_TEST(test_classify_wigle_by_header);
+    RUN_TEST(test_classify_wigle_by_name);
+    RUN_TEST(test_classify_other_files);
+    RUN_TEST(test_csv_field_plain);
+    RUN_TEST(test_csv_field_quoted_comma_and_quote);
+    RUN_TEST(test_csv_field_strips_line_end);
+    RUN_TEST(test_point_geo_track);
+    RUN_TEST(test_point_wigle_with_quoted_ssid);
+    RUN_TEST(test_point_rejects_header_cut_and_zero);
+    RUN_TEST(test_box_corners);
+    RUN_TEST(test_box_single_point_is_centered);
+    RUN_TEST(test_box_keeps_aspect);
+    RUN_TEST(test_box_empty_rejects);
+    RUN_TEST(test_order_geo_newest_first);
+    RUN_TEST(test_order_geo_before_wigle);
+    RUN_TEST(test_order_wigle_numeric);
+    return UNITY_END();
+}
