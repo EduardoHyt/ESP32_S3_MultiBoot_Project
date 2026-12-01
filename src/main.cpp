@@ -7,6 +7,7 @@
 #include <esp_partition.h>
 #include "pinout_config.h"
 #include "icons_placeholder.h"
+#include "ft6336.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -34,6 +35,7 @@ struct HardwareStatus {
     bool nrf24;
     bool pn532;
     bool gps;
+    bool touch;
 };
 HardwareStatus hwStatus;
 
@@ -54,7 +56,6 @@ void setup() {
 
     // Garantir que todos os dispositivos SPI iniciem desabilitados (HIGH)
     pinMode(PIN_TFT_CS, OUTPUT);   digitalWrite(PIN_TFT_CS, HIGH);
-    pinMode(PIN_TOUCH_CS, OUTPUT); digitalWrite(PIN_TOUCH_CS, HIGH);
     pinMode(PIN_SD_CS, OUTPUT);    digitalWrite(PIN_SD_CS, HIGH);
     pinMode(PIN_CC1101_CS, OUTPUT);digitalWrite(PIN_CC1101_CS, HIGH);
     pinMode(PIN_NRF24_CS, OUTPUT); digitalWrite(PIN_NRF24_CS, HIGH);
@@ -64,6 +65,7 @@ void setup() {
 
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+    hwStatus.touch = ft6336_begin(Wire, PIN_TOUCH_RST);
 
     tft.init();
     tft.setRotation(1); // Paisagem 320x240
@@ -75,7 +77,7 @@ void setup() {
 
 void loop() {
     uint16_t x = 0, y = 0;
-    bool touched = tft.getTouch(&x, &y);
+    bool touched = ft6336_tap(&x, &y);
 
     if (currentState == STATE_LOCK_SCREEN) {
         updateMatrix();
@@ -350,7 +352,7 @@ void showFirmwareInfoModal(int fwIndex) {
     tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
     delay(300);
     uint16_t tx, ty;
-    while (!tft.getTouch(&tx, &ty)) { delay(20); }
+    while (!ft6336_tap(&tx, &ty)) { delay(20); }
 }
 
 void launchPartition(const char* label) {
@@ -399,7 +401,7 @@ void runGeoRuViewApp() {
 
     while (currentState == STATE_GEO_RUVIEW) {
         uint16_t x, y;
-        if (tft.getTouch(&x, &y)) {
+        if (ft6336_tap(&x, &y)) {
             if (x <= 65 && y >= 210) {
                 currentState = STATE_LAUNCHER_MENU;
                 delay(200);
