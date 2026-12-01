@@ -47,6 +47,11 @@ TinyGPSPlus gps;
 uint32_t gpsLastSentenceMs = 0;
 void gpsPoll();
 
+// Toque guardado durante esperas (para nao perder toques rapidos).
+TapLatch tapLatch;
+void idle(uint32_t ms, bool keepTaps = true);
+bool takeTap(uint16_t* x, uint16_t* y);
+
 // Protótipos
 void initMatrix();
 void updateMatrix();
@@ -115,6 +120,24 @@ void gpsPoll() {
     }
 }
 
+// Espera lendo GPS e touch. keepTaps=false: le o touch (mantem o detector em dia)
+// mas descarta o toque, para usar em transicoes de tela.
+void idle(uint32_t ms, bool keepTaps) {
+    uint32_t start = millis();
+    do {
+        gpsPoll();
+        uint16_t tx, ty;
+        if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        delay(5);
+    } while (millis() - start < ms);
+}
+
+// Toque guardado primeiro; senao, le o touch agora.
+bool takeTap(uint16_t* x, uint16_t* y) {
+    if (latch_take(tapLatch, x, y)) return true;
+    return ft6336_tap(x, y);
+}
+
 GpsState gpsCurrentState() {
     return gps_state(gps.passedChecksum(), millis() - gpsLastSentenceMs,
                      gps.location.isValid(), gps.location.age());
@@ -123,25 +146,25 @@ GpsState gpsCurrentState() {
 void loop() {
     gpsPoll();
     uint16_t x = 0, y = 0;
-    bool touched = ft6336_tap(&x, &y);
+    bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LOCK_SCREEN) {
         updateMatrix();
         drawLockScreen();
         if (touched) {
             handleLockTouch(x, y);
-            delay(180);
+            idle(180);
         }
-        delay(45);
+        idle(45);
     }
     else if (currentState == STATE_LAUNCHER_MENU) {
         updateMatrix();
         drawLauncherMenu();
         if (touched) {
             handleLauncherTouch(x, y);
-            delay(200);
+            idle(200);
         }
-        delay(55);
+        idle(55);
     }
     else if (currentState == STATE_GEO_RUVIEW) {
         runGeoRuViewApp();
@@ -236,7 +259,7 @@ void handleLockTouch(uint16_t x, uint16_t y) {
             tft.setTextDatum(MC_DATUM);
             tft.drawString("ACCESS DENIED", 160, 120);
             enteredPin = "";
-            delay(900);
+            idle(900, false);
         }
     } else if (enteredPin.length() < 6) {
         enteredPin += key;
@@ -249,14 +272,14 @@ void typeLine(const char* text, uint16_t color, int yPos) {
     tft.setTextSize(1);
     for (int i = 0; text[i] != '\0'; i++) {
         tft.print(text[i]);
-        delay(18); // Efeito de digitação em tempo real
+        idle(18, false); // Efeito de digitação em tempo real
     }
 }
 
 void runHardwareDiagnostics() {
     tft.fillScreen(TFT_BLACK);
     typeLine("> EXEC POST_DIAGNOSTIC.SH...", 0x07E0, 14);
-    delay(250);
+    idle(250, false);
 
     // 1. Teste MicroSD
     hwStatus.sdCard = SD.begin(PIN_SD_CS);
@@ -299,9 +322,10 @@ void runHardwareDiagnostics() {
     typeLine(hwStatus.touch ? "[OK]   TOUCH FT6336" : "[FAIL] TOUCH FT6336",
              hwStatus.touch ? 0x07E0 : TFT_RED, 148);
 
-    delay(400);
+    idle(400, false);
     typeLine("> BOOTING MULTI-BOOT MATRIX UI...", TFT_CYAN, 176);
-    delay(900);
+    idle(900, false);
+    tapLatch = TapLatch();
 
     currentState = STATE_LAUNCHER_MENU;
 }
@@ -412,9 +436,10 @@ void showFirmwareInfoModal(int fwIndex) {
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_CYAN);
     tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
-    delay(300);
+    idle(300, false);
+    tapLatch = TapLatch();
     uint16_t tx, ty;
-    while (!ft6336_tap(&tx, &ty)) { delay(20); }
+    while (!takeTap(&tx, &ty)) idle(20, false);
 }
 
 void launchPartition(const char* label) {
@@ -428,7 +453,7 @@ void launchPartition(const char* label) {
         tft.setTextColor(0x07E0);
         tft.drawString("SWITCHING BOOT PARTITION...", 160, 110);
         tft.drawString(label, 160, 130);
-        delay(700);
+        idle(700, false);
         // Falha (ex.: particao vazia, imagem invalida) -> mostra o erro em vez de reiniciar.
         if (esp_ota_set_boot_partition(partition) == ESP_OK) esp_restart();
         tft.fillScreen(TFT_BLACK);
@@ -438,7 +463,8 @@ void launchPartition(const char* label) {
         tft.drawString("PARTITION EMPTY!", 160, 105);
         tft.setTextSize(1);
         tft.drawString("Grave o binario .bin na particao via esptool", 160, 130);
-        delay(1800);
+        idle(1800, false);
+        tapLatch = TapLatch();
     }
 }
 
@@ -446,18 +472,17 @@ void launchPartition(const char* label) {
 void drawGpsInfo() {
     char line[64];
     tft.fillRect(0, 18, 320, 26, TFT_BLACK);
-    tft.drawCircle(160, 120, 90, 0x03E0);  // repoe o topo do radar apagado pela faixa
+    // repoe a grade e o topo do radar apagados pela faixa
+    for (int gx = 0; gx < 320; gx += 32) tft.drawFastVLine(gx, 18, 26, 0x0200);
+    tft.drawFastHLine(0, 32, 320, 0x0200);
+    tft.drawCircle(160, 120, 90, 0x03E0);
     tft.setTextDatum(TL_DATUM);
     tft.setTextSize(1);
     tft.setTextColor(0x07E0);
 
-    char sats[8] = "--";
-    if (gps.satellites.isValid()) snprintf(sats, sizeof(sats), "%lu", (unsigned long)gps.satellites.value());
-    char hhmmss[12] = "--:--:--";
-    if (gps.time.isValid())
-        snprintf(hhmmss, sizeof(hhmmss), "%02u:%02u:%02u", gps.time.hour(), gps.time.minute(), gps.time.second());
     GpsState st = gpsCurrentState();
-    snprintf(line, sizeof(line), "GPS: %s   SATS: %s   %s UTC", gps_state_label(st), sats, hhmmss);
+    gps_status_line(line, sizeof(line), st, gps.satellites.isValid(), gps.satellites.value(),
+                    gps.time.isValid(), gps.time.hour(), gps.time.minute(), gps.time.second());
     tft.drawString(line, 8, 22);
 
     if (st == GpsState::Fix)
@@ -495,13 +520,12 @@ void runGeoRuViewApp() {
             drawGpsInfo();
         }
         uint16_t x, y;
-        if (ft6336_tap(&x, &y)) {
+        if (takeTap(&x, &y)) {
             if (exit_hit(x, y)) {
                 currentState = STATE_LAUNCHER_MENU;
-                delay(200);
                 break;
             }
         }
-        delay(30);
+        idle(30);
     }
 }
