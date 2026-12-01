@@ -35,3 +35,26 @@ enum class BootEntry { LockScreen, LauncherMenu };
 inline BootEntry boot_entry_for(bool isSoftwareReset) {
     return isSoftwareReset ? BootEntry::LauncherMenu : BootEntry::LockScreen;
 }
+
+// "sair" por toque longo: em firmwares que redesenham a tela inteira (Bruce, Marauder)
+// um botao desenhado some; la a volta ao launcher e segurar o dedo na area do botao.
+constexpr uint32_t EXIT_HOLD_MS = 1000;
+
+struct ExitHold { bool active = false; bool fired = false; uint32_t startMs = 0; };
+
+// Verdadeiro uma unica vez, quando o dedo fica EXIT_HOLD_MS seguidos na area do "sair".
+// Soltar ou sair da area recomeca a contagem.
+inline bool exit_hold_update(ExitHold& h, bool down, uint16_t x, uint16_t y, uint32_t nowMs,
+                             uint32_t holdMs = EXIT_HOLD_MS) {
+    if (!down || !exit_hit(x, y)) {
+        h = ExitHold();
+        return false;
+    }
+    if (!h.active) {
+        h.active = true;
+        h.startMs = nowMs;
+    }
+    if (h.fired || (uint32_t)(nowMs - h.startMs) < holdMs) return false;
+    h.fired = true;
+    return true;
+}

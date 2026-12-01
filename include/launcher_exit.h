@@ -38,3 +38,12 @@ inline bool launcher_exit_check(uint16_t x, uint16_t y) {
     launcher_exit_reboot();
     return true;
 }
+
+// Variante por toque longo (Bruce, Marauder): chame a cada leitura do touch, com
+// down=false quando nao ha dedo. Segurar EXIT_HOLD_MS na area do "sair" reinicia no launcher.
+inline bool launcher_exit_hold(bool down, uint16_t x, uint16_t y, uint32_t nowMs) {
+    static ExitHold h;
+    if (!exit_hold_update(h, down, x, y, nowMs)) return false;
+    launcher_exit_reboot();
+    return true;
+}
