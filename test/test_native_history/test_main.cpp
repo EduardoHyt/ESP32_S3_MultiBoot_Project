@@ -21,6 +21,10 @@ void test_classify_other_files() {
     TEST_ASSERT_TRUE(history_classify("notas.csv", "a,b,c") == LogKind::None);
     TEST_ASSERT_TRUE(history_classify("wardrive", "") == LogKind::None);
 }
+void test_classify_ignores_ghost_csv() {
+    TEST_ASSERT_TRUE(history_classify("/geo/ghost_scan_01.csv", WIGLE_HDR) == LogKind::None);
+    TEST_ASSERT_TRUE(history_classify("GHOST_wardrive.CSV", WIGLE_HDR) == LogKind::None);
+}
 
 void test_csv_field_plain() {
     char f[32];
@@ -88,6 +92,7 @@ void test_cols_from_wigle16_header() {
     TEST_ASSERT_EQUAL_INT(7, c.lat);
     TEST_ASSERT_EQUAL_INT(8, c.lon);
     TEST_ASSERT_EQUAL_INT(14, c.count);
+    TEST_ASSERT_EQUAL_INT(6, c.rssi);                  // RSSI no WiGLE 1.6 e a coluna 6
     double lat = 0, lon = 0;
     const char* line = "AA:BB:CC:DD:EE:FF,X,[WPA2],2026-11-30 14:00:00,6,2437,-70,-23.5,-46.6,760,5,,,WIFI";
     TEST_ASSERT_TRUE(history_point(c, line, &lat, &lon));
@@ -157,6 +162,7 @@ int main() {
     RUN_TEST(test_classify_wigle_by_header);
     RUN_TEST(test_classify_wigle_by_name);
     RUN_TEST(test_classify_other_files);
+    RUN_TEST(test_classify_ignores_ghost_csv);
     RUN_TEST(test_csv_field_plain);
     RUN_TEST(test_csv_field_quoted_comma_and_quote);
     RUN_TEST(test_csv_field_strips_line_end);

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <math.h>
 #include <ctype.h>
+#include "geo_source.h"
 
 enum class LogKind { None, GeoTrack, Wigle };
 
@@ -32,6 +33,8 @@ inline LogKind history_classify(const char* name, const char* firstLine) {
     const char* base = strrchr(name, '/');
     base = base ? base + 1 : name;
     if (!ends_with_nocase(base, ".csv") && !ends_with_nocase(base, ".log")) return LogKind::None;
+    // Ghost ESP fica fora do GeoMap (decisao do usuario). Aplica so a .csv: .log segue aceito.
+    if (ends_with_nocase(base, ".csv") && !geo_source_accepted(base)) return LogKind::None;
     if (starts_with(firstLine, "utc,lat,lon")) return LogKind::GeoTrack;
     if (starts_with(firstLine, "WigleWifi")) return LogKind::Wigle;
     if (starts_with_nocase(base, "wardrive")) return LogKind::Wigle;
@@ -90,12 +93,12 @@ inline int csv_count(const char* line) {
 }
 
 // Colunas de lat/lon e numero de campos esperado de cada linha de dados.
-struct HistCols { int lat; int lon; int count; };
+struct HistCols { int lat; int lon; int count; int rssi = -1; };  // rssi -1 = sem coluna
 
-// Padrao: trajeto do launcher (GEO_LOG_HEADER) e WiGLE 1.4 (11 colunas).
+// Padrao: trajeto do launcher (GEO_LOG_HEADER) e WiGLE 1.4 (11 colunas, RSSI na 5).
 inline HistCols history_default_cols(LogKind kind) {
     if (kind == LogKind::GeoTrack) return {1, 2, 6};
-    if (kind == LogKind::Wigle) return {6, 7, 11};
+    if (kind == LogKind::Wigle) return {6, 7, 11, 5};
     return {-1, -1, 0};
 }
 
@@ -103,15 +106,16 @@ inline HistCols history_default_cols(LogKind kind) {
 // Versoes diferentes (1.4, 1.6) mudam a posicao. Falso (cols intacto) se nao achar as duas.
 inline bool history_cols_from_header(const char* header, HistCols* cols) {
     int n = csv_count(header);
-    int iLat = -1, iLon = -1;
+    int iLat = -1, iLon = -1, iRssi = -1;
     char f[32];
     for (int i = 0; i < n; i++) {
         if (!csv_field(header, i, f, sizeof(f))) break;
         if (strcmp(f, "CurrentLatitude") == 0) iLat = i;
         else if (strcmp(f, "CurrentLongitude") == 0) iLon = i;
+        else if (strcmp(f, "RSSI") == 0) iRssi = i;
     }
     if (iLat < 0 || iLon < 0) return false;
-    *cols = {iLat, iLon, n};
+    *cols = {iLat, iLon, n, iRssi};
     return true;
 }
 

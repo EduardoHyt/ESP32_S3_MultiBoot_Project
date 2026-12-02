@@ -27,3 +27,11 @@ inline bool wigle_rssi(const char* line, int rssiCol, int* out) {
 inline float estimate_distance_m(int rssi) {
     return (float)pow(10.0, (-59.0 - (double)rssi) / 20.0);
 }
+
+// Cor RGB565 do ponto pela faixa de RSSI: forte (>= -60) verde,
+// medio (-61..-75) amarelo, fraco (<= -76) vermelho. Faixas sao decisao minha.
+inline uint16_t rssi_color(int rssi) {
+    if (rssi >= -60) return 0x07E0;  // verde
+    if (rssi >= -75) return 0xFFE0;  // amarelo
+    return 0xF800;                   // vermelho
+}

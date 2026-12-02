@@ -14,6 +14,7 @@
 #include "rf_check.h"
 #include "geo_log.h"
 #include "history_logic.h"
+#include "rssi_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -950,7 +951,11 @@ void showHistoryDetail(const HistEntry& e) {
                 ppy = py;
                 havePrev = true;
             } else {
-                tft.drawPixel(px, py, TFT_CYAN);
+                // Rede WiGLE: cor pela forca do sinal; sem RSSI valido, ciano.
+                int rssi;
+                uint16_t c = TFT_CYAN;
+                if (wigle_rssi(buf, cols.rssi, &rssi)) c = rssi_color(rssi);
+                tft.drawPixel(px, py, c);
             }
         }
         if (geo && havePrev) tft.fillCircle(ppx, ppy, 3, TFT_RED);  // fim
