@@ -15,6 +15,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
+- `include/ruview_logic.h`: Lógica pura do RuView (redes mais fortes, distância, barra).
 - `docs/arquitetura-geomap-ruview.md`: Arquitetura do GeoMap e do RuView (o que existe, formatos, memória, pendências).
 - `tools/convert_icons.py`: Script Python para converter suas imagens originais (`.png`/`.jpg`) nos arrays `RGB565` exatos para a tela TFT.
 - `simulator/index.html`: Simulador visual da tela 320x240 para testar direto no VS Code (Live Server) ou navegador.
@@ -55,6 +56,8 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 - Na tela Geo, **REC** (canto inferior esquerdo) liga/desliga a gravação. Só grava com fix: um ponto por segundo em `/geo/AAAAMMDD_HHMMSS.csv` (hora UTC), colunas `utc,lat,lon,alt_m,sats,hdop`. O arquivo é salvo no cartão a cada 5 s, então desligar pela chave perde no máximo os últimos segundos.
 - **HIST** abre a lista de varreduras do cartão: trajetos do launcher `[GEO]` e wardriving no formato WiGLE `[WIG]` (Marauder/Bruce). Procura `.csv`/`.log` na raiz e nas pastas de 1º nível e reconhece pelo conteúdo, então não importa a pasta onde cada firmware grava.
 - Tocar num item mostra pontos/redes, início e fim, distância (trajeto) e o desenho dos pontos. "sair" volta.
+- **RADAR** (RuView) lista as 8 redes mais fortes vistas no fim de um arquivo WiGLE, com SSID, MAC, RSSI, distância estimada (10^((-59 - RSSI)/20) m, grosseira) e uma barra de proximidade. **TROCA** passa para o próximo arquivo WiGLE. Lê as pastas dos firmwares como o HIST, sem mudar o Marauder nem o Bruce.
+- **Cartão microSD:** use **FAT32**. Cartões de 64 GB (SDXC) vêm em exFAT, que o launcher não lê; no Windows use o GUIFormat (o formatador normal não faz FAT32 acima de 32 GB) ou `mkfs.vfat -F 32` no Linux.
 - Os arquivos também abrem no PC (Excel) e os de wardriving podem ser enviados ao wigle.net.
 
 ## POST dos rádios

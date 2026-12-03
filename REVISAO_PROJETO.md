@@ -92,7 +92,7 @@ Dispositivo portátil baseado em **ESP32-S3 N16R8** (16MB Flash, 8MB PSRAM OPI) 
 - [ ] Renderizador de mapas offline (tiles no microSD).
 - [x] Gravação de trajeto e histórico com desenho dos pontos.
 - [ ] Plotagem de wardriving (WiGLE) sobre o mapa.
-- [ ] Radar RuView com estimativa de distância por RSSI.
+- [x] RuView (botão RADAR): 8 redes mais fortes do fim de um arquivo WiGLE, com RSSI, distância estimada e barra. Falta testar no aparelho.
 
 **Fase 4: Hardware final**
 - [ ] Validação completa em protoboard/perfboard.

@@ -1,7 +1,7 @@
 # GeoMap + RuView: Design de Integração com Marauder e Bruce
 
 **Data:** 2026-12-02
-**Status:** rascunho, aguardando aprovação
+**Status:** revisado em 2026-12-02: a abordagem A foi trocada pela **B** (decisão do usuário, ver seção 6)
 **Projeto:** ESP32-S3 Multi-Boot Cyber-Deck
 
 ---
@@ -50,7 +50,7 @@ Não mexe nos firmwares, mas o GeoMap precisa conhecer cada pasta (`/marauder`, 
 **C. Ponte no ESP32 que copia os arquivos para `/geo`.**
 - Contras: duplica dados no SD e adiciona uma etapa que pode falhar. Descartada.
 
-**Escolhida: A.** O custo de recompilar os firmwares é menor do que manter o GeoMap acoplado a cada um.
+**Escolhida inicialmente: A. Revisão do usuário (2026-12-02): vale a B.** A ideia original do projeto é que Marauder e Bruce gravem **nas suas próprias pastas** e o GeoMap/RuView leiam essas pastas. Motivo: não mexer nem recompilar os firmwares. Como o `scanHistory` já percorre a raiz do SD e as subpastas de 1º nível, nenhuma mudança nos firmwares é necessária. Os trajetos gravados pelo próprio launcher continuam em `/geo`. Efeito: o objetivo 2 da seção 2 ("Marauder e Bruce gravam em `/geo`") deixa de valer.
 
 ## 7. Como Deve Funcionar
 

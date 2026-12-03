@@ -15,6 +15,7 @@
 #include "geo_log.h"
 #include "history_logic.h"
 #include "rssi_logic.h"
+#include "ruview_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -24,7 +25,8 @@ enum UIState {
     STATE_BOOT_DIAG,
     STATE_LAUNCHER_MENU,
     STATE_GEO_RUVIEW,
-    STATE_HISTORY
+    STATE_HISTORY,
+    STATE_RUVIEW
 };
 
 UIState currentState = STATE_LOCK_SCREEN;
@@ -69,6 +71,7 @@ void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
 void runHistoryApp();
+void runRuViewApp();
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
 void drawGpsInfo();
 GpsState gpsCurrentState();
@@ -178,6 +181,9 @@ void loop() {
     }
     else if (currentState == STATE_HISTORY) {
         runHistoryApp();
+    }
+    else if (currentState == STATE_RUVIEW) {
+        runRuViewApp();
     }
 }
 
@@ -521,6 +527,7 @@ void launchPartition(const char* label) {
 // Botoes da barra inferior (mesma altura/tamanho do "sair").
 const int16_t REC_BTN_X = 4;
 const int16_t HIST_BTN_X = 64;  // sem sobrepor a area de toque do REC
+const int16_t RV_BTN_X = 124;   // RADAR (RuView)
 
 // Gravacao do trajeto no SD
 File geoFile;
@@ -562,6 +569,7 @@ void drawGeoButtons() {
     if (geoRec) drawButton(REC_BTN_X, "PARAR", TFT_RED);
     else drawButton(REC_BTN_X, "REC", 0x07E0);
     drawButton(HIST_BTN_X, "HIST", TFT_CYAN);
+    drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
 }
@@ -721,6 +729,10 @@ void runGeoRuViewApp() {
             } else if (rect_hit(x, y, HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 geoRecStop();
                 currentState = STATE_HISTORY;
+                break;
+            } else if (rect_hit(x, y, RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                geoRecStop();
+                currentState = STATE_RUVIEW;
                 break;
             }
         }
@@ -1034,6 +1046,146 @@ void runHistoryApp() {
                     drawHistoryList();
                     tapLatch = TapLatch();
                 }
+            }
+        }
+        idle(30);
+    }
+}
+
+// ---------- RuView: redes mais fortes do final de um arquivo WiGLE ----------
+// Usa a lista do historico (raiz do SD + subpastas de 1o nivel), entao enxerga as pastas
+// em que o Marauder e o Bruce gravam, sem mudar esses firmwares.
+
+RvTable rvTable;  // RV_MAX redes, ~0,5 KB estaticos
+const int16_t RV_SWAP_X = 4;
+const int16_t RV_ROW_Y = 36;
+const int16_t RV_ROW_H = 22;
+
+int rvWigleCount() {
+    int n = 0;
+    for (int i = 0; i < histCount; i++)
+        if (histList[i].kind == LogKind::Wigle) n++;
+    return n;
+}
+
+// Proximo arquivo WiGLE depois de 'from' (circular); -1 se nao ha nenhum.
+int rvNextWigle(int from) {
+    for (int k = 1; k <= histCount; k++) {
+        int i = (from + k + histCount) % histCount;
+        if (histList[i].kind == LogKind::Wigle) return i;
+    }
+    return -1;
+}
+
+// 0 = ok, 1 = erro ao abrir, 2 = arquivo sem coluna RSSI.
+// Le so o cabecalho (3 primeiras linhas) e os ultimos RV_TAIL_BYTES, linha a linha.
+int rvLoad(const HistEntry& e) {
+    rvTable = RvTable();
+    File f = SD.open(e.path);
+    if (!f) return 1;
+    HistCols cols = history_default_cols(LogKind::Wigle);
+    char buf[256];
+    {
+        LineReader r(f);
+        for (int i = 0; i < 3 && r.next(buf, sizeof(buf)); i++) {
+            if (strncmp(buf, "MAC,", 4) == 0) {
+                history_cols_from_header(buf, &cols);
+                break;
+            }
+        }
+    }
+    uint32_t start = rv_tail_start(f.size());
+    f.seek(start);
+    LineReader r(f);
+    if (start > 0) r.next(buf, sizeof(buf));  // descarta a linha cortada pelo seek
+    uint32_t n = 0;
+    while (r.next(buf, sizeof(buf))) {
+        if ((++n & 0x3F) == 0) gpsPoll();
+        RvNet net;
+        if (rv_parse(cols, buf, &net)) rv_add(rvTable, net);
+    }
+    f.close();
+    rv_sort(rvTable);
+    return cols.rssi < 0 ? 2 : 0;
+}
+
+void rvDraw(const HistEntry* e, int status) {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(0x07E0);
+    tft.drawString("RUVIEW // REDES PROXIMAS", 8, 4);
+    tft.drawFastHLine(0, 16, 320, 0x07E0);
+
+    char line[64];
+    if (!hwStatus.sdCard) {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("SEM CARTAO SD", 8, 30);
+    } else if (!e) {
+        tft.setTextColor(0x03E0);
+        tft.drawString("NENHUM ARQUIVO WIGLE NO SD.", 8, 30);
+        tft.drawString("FACA UMA VARREDURA NO MARAUDER OU BRUCE.", 8, 46);
+    } else {
+        tft.setTextColor(0x03E0);
+        snprintf(line, sizeof(line), "%.50s", e->path);
+        tft.drawString(line, 8, 20);
+        if (status != 0 || rvTable.count == 0) {
+            tft.setTextColor(status == 1 ? TFT_RED : TFT_YELLOW);
+            tft.drawString(status == 1   ? "ERRO AO ABRIR O ARQUIVO"
+                           : status == 2 ? "SEM COLUNA RSSI NESTE ARQUIVO"
+                                         : "NENHUMA REDE COM RSSI NO FINAL DO ARQUIVO",
+                           8, 44);
+        }
+        for (int i = 0; i < rvTable.count; i++) {
+            const RvNet& n = rvTable.net[i];
+            int16_t y = RV_ROW_Y + i * RV_ROW_H;
+            uint16_t c = rssi_color(n.rssi);
+            tft.fillCircle(10, y + 8, 3, c);
+            tft.setTextDatum(TL_DATUM);
+            tft.setTextColor(c);
+            snprintf(line, sizeof(line), "%.18s", n.ssid[0] ? n.ssid : "(oculta)");
+            tft.drawString(line, 20, y + 1);
+            tft.setTextColor(0x03E0);
+            tft.drawString(n.mac, 20, y + 11);
+            tft.setTextColor(c);
+            snprintf(line, sizeof(line), "%d", n.rssi);
+            tft.drawString(line, 140, y + 5);
+            rv_distance_text(line, sizeof(line), n.rssi);
+            tft.drawString(line, 176, y + 5);
+            int16_t bar = rv_bar_len(n.rssi, 76);
+            tft.drawRect(236, y + 4, 78, 10, 0x0200);
+            if (bar > 0) tft.fillRect(237, y + 5, bar, 8, c);
+        }
+    }
+    if (rvWigleCount() > 1) drawButton(RV_SWAP_X, "TROCA", TFT_CYAN);
+    launcher_exit_draw(drawExitButton);
+}
+
+void runRuViewApp() {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(0x07E0);
+    tft.drawString("PROCURANDO ARQUIVOS WIGLE NO SD...", 160, 120);
+    scanHistory();
+    int idx = rvNextWigle(-1);
+    int status = idx >= 0 ? rvLoad(histList[idx]) : 0;
+    rvDraw(idx >= 0 ? &histList[idx] : nullptr, status);
+    tapLatch = TapLatch();
+    while (currentState == STATE_RUVIEW) {
+        gpsPoll();
+        uint16_t x, y;
+        if (takeTap(&x, &y)) {
+            if (exit_hit(x, y)) {
+                currentState = STATE_GEO_RUVIEW;
+                break;
+            }
+            if (rvWigleCount() > 1 &&
+                rect_hit(x, y, RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                idx = rvNextWigle(idx);
+                status = rvLoad(histList[idx]);
+                rvDraw(&histList[idx], status);
+                tapLatch = TapLatch();
             }
         }
         idle(30);
