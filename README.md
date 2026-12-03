@@ -4,7 +4,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
 
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
-- `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`), GhostESP em `app2` (`ota_2`), Marauder em `app3` (`ota_3`), `app4` (`ota_4`) livre e SPIFFS.
+- `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e SPIFFS. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
 - `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532 + touch FT6336), UART (GPS NEO-M8N) e IR.
 - `include/ft6336.h` + `include/touch_logic.h`: Driver próprio do touch capacitivo FT6336.
 - `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).

@@ -34,9 +34,14 @@ class PartitionsTest(unittest.TestCase):
     def test_parse_real_csv(self):
         with open(os.path.join(ROOT, "partitions.csv"), encoding="utf-8") as f:
             parts = ff.parse_partitions(f.read())
-        self.assertEqual(parts["app1"], (0x190000, 0x380000))
-        self.assertEqual(parts["app2"], (0x510000, 0x380000))
-        self.assertEqual(parts["app3"], (0x890000, 0x380000))
+        self.assertEqual(parts["app1"], (0x190000, 0x440000))
+        self.assertEqual(parts["app2"], (0x5D0000, 0x400000))
+        self.assertEqual(parts["app3"], (0x9D0000, 0x280000))
+        # Sem sobreposicao e sem sobra: cada particao comeca onde a anterior termina.
+        order = ["app1", "app2", "app3", "app4", "spiffs"]
+        for a, b in zip(order, order[1:]):
+            self.assertEqual(parts[a][0] + parts[a][1], parts[b][0], a + "->" + b)
+        self.assertEqual(parts["spiffs"][0] + parts["spiffs"][1], 0x1000000)  # 16 MB
 
 
 class ImageTest(unittest.TestCase):

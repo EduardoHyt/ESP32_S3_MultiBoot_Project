@@ -34,8 +34,15 @@ URL="https://github.com/espressif/arduino-esp32/releases/download/$CORE_VER/pack
 for f in $(find "$HOME/.arduino15/packages/esp32/hardware/esp32/" -name platform.txt); do
     grep -q -- "-Wl,-zmuldefs" "$f" || sed -i 's/compiler.c.elf.extra_flags=/compiler.c.elf.extra_flags=-Wl,-zmuldefs /' "$f"
 done
+# ATENCAO: troca -fexceptions por -fno-exceptions no core GLOBAL (~/.arduino15), o que afeta
+# qualquer outro projeto Arduino ESP32 desta maquina. O original fica em cpp_flags.orig-cyberdeck;
+# para desfazer: cp cpp_flags.orig-cyberdeck cpp_flags (em cada pasta abaixo).
 for f in $(find "$HOME/.arduino15/packages/esp32/tools/esp32-arduino-libs/" -name cpp_flags); do
-    sed -i 's/-fexceptions/-fno-exceptions/g' "$f"
+    if grep -q -- "-fexceptions" "$f"; then
+        cp -n "$f" "$f.orig-cyberdeck"
+        echo "AVISO: alterando $f (backup: $f.orig-cyberdeck)"
+        sed -i 's/-fexceptions/-fno-exceptions/g' "$f"
+    fi
 done
 
 # 3. Codigo do Marauder

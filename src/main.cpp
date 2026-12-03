@@ -486,7 +486,8 @@ void showFirmwareInfoModal(int fwIndex) {
     idle(300, false);
     tapLatch = TapLatch();
     uint16_t tx, ty;
-    while (!takeTap(&tx, &ty)) idle(20, false);
+    // keepTaps=true: o idle guarda o toque no latch e o takeTap o entrega.
+    while (!takeTap(&tx, &ty)) idle(20);
 }
 
 void launchPartition(const char* label) {
@@ -595,7 +596,10 @@ bool geoOpenFile() {
     if (timeOk) {
         geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
                          gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
-    } else {
+        // Parar e iniciar o REC no mesmo segundo: nao anexar ao arquivo antigo (cabecalho duplicado).
+        if (SD.exists(geoPath)) timeOk = false;
+    }
+    if (!timeOk) {
         for (uint16_t seq = 0; seq < 10000; seq++) {
             geo_log_filename(geoPath, sizeof(geoPath), false, 0, 0, 0, 0, 0, 0, seq);
             if (!SD.exists(geoPath)) break;
@@ -784,9 +788,9 @@ void histConsider(File& f) {
     LogKind kind = history_classify(path, first);
     if (kind == LogKind::None) return;
     if (histCount >= HIST_MAX) { histTruncated = true; return; }
+    if (strlen(path) >= sizeof(histList[0].path)) return;  // nao cabe: abrir um caminho cortado falharia
     HistEntry& e = histList[histCount++];
-    strncpy(e.path, path, sizeof(e.path) - 1);
-    e.path[sizeof(e.path) - 1] = '\0';
+    strcpy(e.path, path);
     e.kind = kind;
     e.size = f.size();
 }
@@ -870,6 +874,28 @@ void drawHistoryList() {
     launcher_exit_draw(drawExitButton);
 }
 
+// Espera o toque em "sair" (o idle guarda o toque no latch; o takeTap o entrega).
+void waitExitTap() {
+    launcher_exit_draw(drawExitButton);
+    tapLatch = TapLatch();
+    uint16_t x, y;
+    while (true) {
+        if (takeTap(&x, &y) && exit_hit(x, y)) break;
+        idle(30);
+    }
+}
+
+// Limite de linhas lidas por passada no detalhe, para arquivos enormes nao travarem a tela.
+const uint32_t HIST_DETAIL_MAX_LINES = 40000;
+
+// A cada 64 linhas: le o GPS e deixa o "sair" cancelar a leitura. true = cancelar.
+bool histScanTick(uint32_t n) {
+    if ((n & 0x3F) != 0) return false;
+    gpsPoll();
+    uint16_t x, y;
+    return ft6336_tap(&x, &y) && exit_hit(x, y);
+}
+
 // Detalhe: le o arquivo (2 passadas: resumo/limites, depois desenho) e espera "sair".
 void showHistoryDetail(const HistEntry& e) {
     tft.fillScreen(TFT_BLACK);
@@ -885,6 +911,8 @@ void showHistoryDetail(const HistEntry& e) {
     if (!f) {
         tft.setTextColor(TFT_RED);
         tft.drawString("ERRO AO ABRIR O ARQUIVO", 8, 32);
+        waitExitTap();  // sem resumo nem desenho: eles apagariam a mensagem de erro
+        return;
     }
 
     bool geo = e.kind == LogKind::GeoTrack;
@@ -895,10 +923,13 @@ void showHistoryDetail(const HistEntry& e) {
     char buf[256];
     // Colunas de lat/lon: padrao do formato, corrigidas pelo cabecalho "MAC,..." (WiGLE 1.4/1.6).
     HistCols cols = history_default_cols(e.kind);
-    if (f) {
+    bool partial = false;
+    {
         LineReader r(f);
+        uint32_t lines = 0;
         while (r.next(buf, sizeof(buf))) {
-            if ((rows & 0xFF) == 0) gpsPoll();
+            if (histScanTick(++lines)) { f.close(); return; }  // cancelado pelo "sair"
+            if (lines > HIST_DETAIL_MAX_LINES) { partial = true; break; }
             if (strncmp(buf, "MAC,", 4) == 0) {
                 history_cols_from_header(buf, &cols);
                 continue;
@@ -926,7 +957,7 @@ void showHistoryDetail(const HistEntry& e) {
     if (geo) snprintf(line, sizeof(line), "PONTOS: %lu   DISTANCIA: %.2f KM", (unsigned long)points, dist / 1000.0);
     else snprintf(line, sizeof(line), "REDES: %lu   COM POSICAO: %lu", (unsigned long)rows, (unsigned long)points);
     tft.drawString(line, 8, 18);
-    snprintf(line, sizeof(line), "INICIO %s   FIM %s", firstT, lastT);
+    snprintf(line, sizeof(line), "INICIO %s   FIM %s%s", firstT, lastT, partial ? " (PARCIAL)" : "");
     tft.drawString(line, 8, 30);
 
     // Desenho dos pontos
@@ -939,7 +970,8 @@ void showHistoryDetail(const HistEntry& e) {
         int16_t ppx = 0, ppy = 0;
         uint32_t n = 0;
         while (r.next(buf, sizeof(buf))) {
-            if ((++n & 0xFF) == 0) gpsPoll();
+            if (histScanTick(++n)) { f.close(); return; }  // cancelado pelo "sair"
+            if (n > HIST_DETAIL_MAX_LINES) break;
             double lat, lon;
             if (!history_point(cols, buf, &lat, &lon)) continue;
             int16_t px, py;
@@ -964,15 +996,8 @@ void showHistoryDetail(const HistEntry& e) {
         tft.setTextColor(0x03E0);
         tft.drawString("SEM PONTOS COM POSICAO", mx + mw / 2, my + mh / 2);
     }
-    if (f) f.close();
-
-    launcher_exit_draw(drawExitButton);
-    tapLatch = TapLatch();
-    uint16_t x, y;
-    while (true) {
-        if (takeTap(&x, &y) && exit_hit(x, y)) break;
-        idle(30, false);
-    }
+    f.close();
+    waitExitTap();
 }
 
 void runHistoryApp() {

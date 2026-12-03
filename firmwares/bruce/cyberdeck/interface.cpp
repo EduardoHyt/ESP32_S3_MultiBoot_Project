@@ -131,7 +131,7 @@ void InputHandler(void) {
     static long tm = 0;
 
     if (millis() - tm > 200 || LongPress) {
-        BruceTouchPoint t;
+        BruceTouchPoint t{};
         bool down = hal_touch_read(touchCfg(), t);
         // "sair": dedo parado ~1 s no canto inferior direito -> reinicia no launcher.
         launcher_exit_hold(down, (uint16_t)t.x, (uint16_t)t.y, millis());
