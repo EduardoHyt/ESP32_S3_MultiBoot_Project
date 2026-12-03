@@ -71,7 +71,8 @@ FT_OLD = """    uint8_t data[7];
     return 1;
 #endif"""
 
-FT_NEW = """    uint8_t data[7];
+FT_NEW = """    CYBERDECK_EXIT_BUTTON();
+    uint8_t data[7];
     if (!_ft6336_read(FT6336_TD_STATUS, data, 7)) return -1;
     if ((data[0] & 0x0F) == 0) {
         CYBERDECK_EXIT_HOLD(false, 0, 0);
@@ -91,8 +92,16 @@ FT_HOOK = """#include <Wire.h>
 #ifdef MARAUDER_CYBERDECK
   #include "launcher_exit.h"
   #define CYBERDECK_EXIT_HOLD(down, x, y) launcher_exit_hold_wh((down), (x), (y), millis(), TFT_WIDTH, TFT_HEIGHT)
+  // Botao fisico (GPIO 4 para GND, segurar ~1 s): independe do touch. Chamado a cada leitura do touch.
+  static inline void cyberdeck_exit_button() {
+    static bool init = false;
+    if (!init) { pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP); init = true; }
+    launcher_exit_button_hold(digitalRead(EXIT_BUTTON_PIN) == LOW, millis());
+  }
+  #define CYBERDECK_EXIT_BUTTON() cyberdeck_exit_button()
 #else
   #define CYBERDECK_EXIT_HOLD(down, x, y)
+  #define CYBERDECK_EXIT_BUTTON()
 #endif"""
 
 
@@ -120,7 +129,7 @@ def main():
         ("\n#endif\n", OVERRIDE, True),
     ])
     s = io.open(os.path.join(sketch, "ft6336.h"), encoding="utf-8").read()
-    if "CYBERDECK_EXIT_HOLD" not in s:
+    if "CYBERDECK_EXIT_BUTTON" not in s:
         for old, new in [('#include <Wire.h>\n#include "ws_c5_exio.h"', FT_HOOK), (FT_OLD, FT_NEW)]:
             if old not in s:
                 raise SystemExit("trecho nao encontrado em ft6336.h: %r" % old[:60])

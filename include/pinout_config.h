@@ -38,6 +38,10 @@
 #define PIN_IR_TX        38
 #define PIN_IR_RX        39
 
+// --- Botao "sair" (opcional): GPIO 4 para GND, segurar ~1 s volta ao launcher ---
+// O valor usado pelo codigo e EXIT_BUTTON_PIN em exit_logic.h (compartilhado com os firmwares).
+#define PIN_EXIT_BTN      4
+
 // --- Battery ADC ---
 #define PIN_BAT_ADC       1
 

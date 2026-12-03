@@ -275,6 +275,19 @@ a { color: var(--accent); }
     </article>
 
     <article class="mod">
+      <h3>Botão "sair" (opcional)</h3>
+      <span class="sub">Segurar ~1 s volta ao launcher, em qualquer firmware, mesmo com a tela travada.</span>
+      <table>
+        <thead><tr><th>Pino do botão</th><th>Liga em</th></tr></thead>
+        <tbody>
+          <tr><td>Um lado</td><td><span class="gpio k-cs">GPIO 4</span> (usa o pull-up interno; não precisa de resistor)</td></tr>
+          <tr><td>Outro lado</td><td><span class="k-gnd mono">GND</span></td></tr>
+        </tbody>
+      </table>
+      <p class="note">Qualquer botão de pressão normalmente aberto serve. O toque longo no canto inferior direito da tela continua funcionando como reserva.</p>
+    </article>
+
+    <article class="mod">
       <h3>Resistores e capacitores</h3>
       <span class="sub">Peças avulsas que você comprou.</span>
       <table>
@@ -328,7 +341,7 @@ a { color: var(--accent); }
 // Header da DevKitC-1 (J1 à esquerda, J3 à direita), de cima para baixo.
 const L = [
   ["3V3","v33","alimentação 3,3 V dos módulos"],["3V3","v33",""],["RST","free","botão reset"],
-  ["GPIO 4","free",""],["GPIO 5","cs","CS do MicroSD"],["GPIO 6","cs","CSN do CC1101"],["GPIO 7","cs","CSN do NRF24"],
+  ["GPIO 4","cs","botão sair (para GND)"],["GPIO 5","cs","CS do MicroSD"],["GPIO 6","cs","CSN do CC1101"],["GPIO 7","cs","CSN do NRF24"],
   ["GPIO 15","cs","CE do NRF24"],["GPIO 16","cs","GDO0 do CC1101"],["GPIO 17","i2c","CTP_INT (touch)"],
   ["GPIO 18","i2c","SCL: CTP_SCL + PN532"],["GPIO 8","i2c","SDA: CTP_SDA + PN532"],["GPIO 3","free","pino de boot, não usar"],
   ["GPIO 46","free","pino de boot, não usar"],["GPIO 9","cs","DC da tela"],["GPIO 10","cs","CS da tela"],

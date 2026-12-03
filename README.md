@@ -15,6 +15,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
+- `docs/arquitetura-geomap-ruview.md`: Arquitetura do GeoMap e do RuView (o que existe, formatos, memória, pendências).
 - `tools/convert_icons.py`: Script Python para converter suas imagens originais (`.png`/`.jpg`) nos arrays `RGB565` exatos para a tela TFT.
 - `simulator/index.html`: Simulador visual da tela 320x240 para testar direto no VS Code (Live Server) ou navegador.
 
@@ -41,6 +42,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 ## Botão "sair" e retorno ao launcher
 - O launcher fica em `ota_0`. Os firmwares mostram um botão pequeno "sair" no canto inferior direito.
 - Ao tocar em "sair", a função `launcher_exit_reboot()` aponta o boot para `ota_0` e reinicia.
+- **Botão físico (opcional):** um botão entre o GPIO 4 e o GND; segurar ~1 s faz o mesmo. Independe do touch, então funciona mesmo com a tela travada. Vale no Bruce e no Marauder (`launcher_exit_button_hold()`). O Ghost deve chamar a mesma função quando for adicionado.
 - Reinício por software (`ESP_RST_SW`) vai **direto ao menu**, sem senha nem diagnóstico. Ligar pela chave ou um crash passam por senha + POST.
 - Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
 

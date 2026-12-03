@@ -76,3 +76,25 @@ inline bool exit_hold_update(ExitHold& h, bool down, uint16_t x, uint16_t y, uin
                              uint32_t holdMs = EXIT_HOLD_MS) {
     return exit_hold_update_wh(h, down, x, y, nowMs, EXIT_SCREEN_W, EXIT_SCREEN_H, holdMs);
 }
+
+// "sair" por botao fisico: botao entre este GPIO e o GND (INPUT_PULLUP; apertado = LOW).
+// Independe do touch, entao funciona mesmo com a tela travada. GPIO 4 esta livre no projeto
+// (nao e strapping, nem PSRAM, nem usado por tela, SD, radios, GPS, IR ou I2C).
+constexpr int EXIT_BUTTON_PIN = 4;
+
+// Verdadeiro uma unica vez, quando o botao fica EXIT_HOLD_MS seguidos apertado.
+// Soltar recomeca a contagem (tambem filtra ruido e toques rapidos).
+inline bool exit_button_update(ExitHold& h, bool pressed, uint32_t nowMs,
+                               uint32_t holdMs = EXIT_HOLD_MS) {
+    if (!pressed) {
+        h = ExitHold();
+        return false;
+    }
+    if (!h.active) {
+        h.active = true;
+        h.startMs = nowMs;
+    }
+    if (h.fired || (uint32_t)(nowMs - h.startMs) < holdMs) return false;
+    h.fired = true;
+    return true;
+}

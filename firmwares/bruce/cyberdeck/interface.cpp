@@ -13,7 +13,8 @@
  *   GPS                RX 44, TX 43
  *   IR                 TX 38, RX 39
  *
- * "sair": segurar o dedo ~1 s no canto inferior direito volta ao launcher (ota_0).
+ * "sair": segurar o dedo ~1 s no canto inferior direito, ou segurar ~1 s o botao externo
+ * (GPIO 4 para GND), volta ao launcher (ota_0).
  */
 
 #include "core/bus_HAL.h"
@@ -70,6 +71,8 @@ void _setup_gpio() {
         pinMode(cs, OUTPUT);
         digitalWrite(cs, HIGH);
     }
+
+    pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP); // botao "sair" externo (GPIO 4 para GND)
 
     bruceConfigPins.sys_i2c = {(gpio_num_t)CD_I2C_SDA, (gpio_num_t)CD_I2C_SCL};
     bruceConfigPins.i2c_bus = {(gpio_num_t)CD_I2C_SDA, (gpio_num_t)CD_I2C_SCL};
@@ -131,6 +134,8 @@ void InputHandler(void) {
     static long tm = 0;
 
     if (millis() - tm > 200 || LongPress) {
+        // "sair" por botao fisico: independe do touch.
+        launcher_exit_button_hold(digitalRead(EXIT_BUTTON_PIN) == LOW, millis());
         BruceTouchPoint t{};
         bool down = hal_touch_read(touchCfg(), t);
         // "sair": dedo parado ~1 s no canto inferior direito -> reinicia no launcher.

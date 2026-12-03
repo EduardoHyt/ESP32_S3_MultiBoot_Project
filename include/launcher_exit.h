@@ -53,3 +53,13 @@ inline bool launcher_exit_hold_wh(bool down, uint16_t x, uint16_t y, uint32_t no
 inline bool launcher_exit_hold(bool down, uint16_t x, uint16_t y, uint32_t nowMs) {
     return launcher_exit_hold_wh(down, x, y, nowMs, EXIT_SCREEN_W, EXIT_SCREEN_H);
 }
+
+// Variante por botao fisico (EXIT_BUTTON_PIN): chame com pressed = (digitalRead(EXIT_BUTTON_PIN) == LOW)
+// a cada volta do laco de entrada. Segurar EXIT_HOLD_MS reinicia no launcher. O header nao
+// depende do Arduino: quem chama configura o pino (INPUT_PULLUP) e le o nivel.
+inline bool launcher_exit_button_hold(bool pressed, uint32_t nowMs) {
+    static ExitHold h;
+    if (!exit_button_update(h, pressed, nowMs)) return false;
+    launcher_exit_reboot();
+    return true;
+}

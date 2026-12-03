@@ -1,5 +1,6 @@
 #include <unity.h>
 #include "exit_logic.h"
+#include "pinout_config.h"
 
 void setUp() {}
 void tearDown() {}
@@ -71,6 +72,52 @@ void test_hold_portrait() {
     TEST_ASSERT_TRUE(exit_hold_update_wh(h, true, 220, 310, 1000, 240, 320));
 }
 
+// "sair" por botao fisico (GPIO 4 para GND)
+void test_button_fires_after_hold_time() {
+    ExitHold h;
+    TEST_ASSERT_FALSE(exit_button_update(h, true, 0));
+    TEST_ASSERT_FALSE(exit_button_update(h, true, 999));
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 1000));
+}
+void test_button_fires_once() {
+    ExitHold h;
+    exit_button_update(h, true, 0);
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 1200));
+    TEST_ASSERT_FALSE(exit_button_update(h, true, 3000));
+}
+void test_button_release_resets() {
+    ExitHold h;
+    exit_button_update(h, true, 0);
+    exit_button_update(h, false, 500);  // soltou antes de 1 s
+    TEST_ASSERT_FALSE(exit_button_update(h, true, 600));
+    TEST_ASSERT_FALSE(exit_button_update(h, true, 1500));
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 1600));
+}
+void test_button_short_press_never_fires() {
+    ExitHold h;
+    for (uint32_t t = 0; t < 5000; t += 300) {  // aperta 300 ms, solta, repete
+        TEST_ASSERT_FALSE(exit_button_update(h, true, t));
+        TEST_ASSERT_FALSE(exit_button_update(h, false, t + 150));
+    }
+}
+void test_button_millis_wraparound() {
+    ExitHold h;
+    exit_button_update(h, true, 0xFFFFFE00u);
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 0x00000200u));
+}
+void test_button_can_fire_again_after_release() {
+    ExitHold h;
+    exit_button_update(h, true, 0);
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 1000));
+    exit_button_update(h, false, 1100);
+    exit_button_update(h, true, 2000);
+    TEST_ASSERT_TRUE(exit_button_update(h, true, 3000));
+}
+void test_button_pin_is_gpio4() {
+    TEST_ASSERT_EQUAL_INT(4, EXIT_BUTTON_PIN);
+    TEST_ASSERT_EQUAL_INT(PIN_EXIT_BTN, EXIT_BUTTON_PIN);  // pinout_config.h e exit_logic.h concordam
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_exit_hit_center);
@@ -86,5 +133,12 @@ int main() {
     RUN_TEST(test_exit_hit_portrait);
     RUN_TEST(test_exit_hit_wh_landscape_matches_exit_hit);
     RUN_TEST(test_hold_portrait);
+    RUN_TEST(test_button_fires_after_hold_time);
+    RUN_TEST(test_button_fires_once);
+    RUN_TEST(test_button_release_resets);
+    RUN_TEST(test_button_short_press_never_fires);
+    RUN_TEST(test_button_millis_wraparound);
+    RUN_TEST(test_button_can_fire_again_after_release);
+    RUN_TEST(test_button_pin_is_gpio4);
     return UNITY_END();
 }
