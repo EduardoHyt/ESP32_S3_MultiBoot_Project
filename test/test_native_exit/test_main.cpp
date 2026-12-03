@@ -15,10 +15,6 @@ void test_exit_miss_far() {
     TEST_ASSERT_FALSE(exit_hit(160, 120));
     TEST_ASSERT_FALSE(exit_hit(10, 230));
 }
-void test_boot_entry() {
-    TEST_ASSERT_TRUE(boot_entry_for(true) == BootEntry::LauncherMenu);
-    TEST_ASSERT_TRUE(boot_entry_for(false) == BootEntry::LockScreen);
-}
 
 // "sair" por toque longo no canto (firmwares que redesenham a tela inteira)
 void test_hold_fires_after_hold_time() {
@@ -124,7 +120,6 @@ int main() {
     RUN_TEST(test_exit_hit_padding);
     RUN_TEST(test_exit_hit_corner_extreme);
     RUN_TEST(test_exit_miss_far);
-    RUN_TEST(test_boot_entry);
     RUN_TEST(test_hold_fires_after_hold_time);
     RUN_TEST(test_hold_fires_once);
     RUN_TEST(test_hold_lift_resets);

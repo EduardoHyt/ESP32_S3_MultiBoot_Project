@@ -39,8 +39,8 @@ O mapa de memória suporta vários sistemas independentes coexistindo na Flash (
 5. **`ota_4` (`app4`):** livre.
 
 ### B. Interface Gráfica (UI/UX) & Segurança
-* **Tela de Bloqueio Matrix:** Chuva de caracteres estilo Matrix rodando continuamente, com teclado numérico sem bordas e autenticação por PIN mestre (`1337`).
-* **Diagnóstico de Hardware em Tempo Real (POST):** Rotina `POST_DIAGNOSTIC.SH` executada logo após o desbloqueio, testando linha a linha (com efeito máquina de escrever) o MicroSD, PN532 (I2C), CC1101 (SPI), NRF24L01, GPS NEO-M8N (espera sentença NMEA real) e touch FT6336. CC1101 (registrador VERSION) e NRF24 (SETUP_AW) são lidos de verdade pelo SPI.
+* **Launcher Matrix sem senha:** Chuva de caracteres estilo Matrix rodando continuamente atrás do menu. Ao ligar, entra direto no launcher (a tela de bloqueio e o PIN foram removidos em 2026-12-02).
+* **Diagnóstico de Hardware em Tempo Real (POST):** Rotina `POST_DIAGNOSTIC.SH` executada sob demanda (toque no título do menu), testando linha a linha (com efeito máquina de escrever) o MicroSD, PN532 (I2C), CC1101 (SPI), NRF24L01, GPS NEO-M8N (espera sentença NMEA real) e touch FT6336. CC1101 (registrador VERSION) e NRF24 (SETUP_AW) são lidos de verdade pelo SPI.
 * **Seletor Multi-Boot Customizado:** Grid 2x2 flutuante sobre o fundo Matrix com as identidades visuais personalizadas (**Bruce**, **Ghost ESP**, **Marauder** e **Hacker Map / Geo Exploit**) e botões `(i)` individuais que abrem um modal com as especificações e partição de cada firmware.
 * **Navegação Unificada:** Botão discreto **"sair"** no canto inferior direito. Nos firmwares (`launcher_exit.h`) ele reinicia direto no Launcher (`ota_0`). Reinício por software vai direto ao menu, sem senha nem POST.
 * **Geo Exploit / RuView:** GPS NEO-M8N lido ao vivo (estado, satélites, hora UTC, lat/lon). Botão **REC** grava o trajeto em `/geo/*.csv` e **HIST** lista varreduras antigas (trajetos do launcher e wardriving WiGLE do Marauder/Bruce) com resumo e desenho dos pontos.

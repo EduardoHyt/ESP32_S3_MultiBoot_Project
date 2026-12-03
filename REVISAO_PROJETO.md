@@ -6,7 +6,7 @@
 
 ## 1. Resumo
 
-Dispositivo portátil baseado em **ESP32-S3 N16R8** (16MB Flash, 8MB PSRAM OPI) com tela TFT 2.8" ILI9341 e touch capacitivo FT6336. Um launcher próprio (estilo Matrix, com PIN `1337`) escolhe entre firmwares da comunidade gravados em partições OTA diferentes:
+Dispositivo portátil baseado em **ESP32-S3 N16R8** (16MB Flash, 8MB PSRAM OPI) com tela TFT 2.8" ILI9341 e touch capacitivo FT6336. Um launcher próprio (estilo Matrix, liga direto no menu, sem senha) escolhe entre firmwares da comunidade gravados em partições OTA diferentes:
 
 | Partição | Conteúdo | Situação |
 |---|---|---|
@@ -56,7 +56,7 @@ Dispositivo portátil baseado em **ESP32-S3 N16R8** (16MB Flash, 8MB PSRAM OPI) 
 
 1. **Ghost ESP sem binário e sem pasta.** O README e o roadmap (Fase 2) tratam o Ghost ESP como partição `app2`, mas não há `firmwares/ghost/` nem `ghost-cyberdeck.bin`. Ou o item está incompleto, ou a partição fica vazia no flash.
 2. **Pasta `assets/icons/` ausente.** O README manda colocar 4 imagens lá antes de rodar `convert_icons.py`, mas a pasta não existe no projeto. O `include/icons_placeholder.h` indica que o header `custom_icons.h` ainda não foi gerado.
-3. **PIN `1337` fixo no código.** Serve como bloqueio de tela, não como segurança. Como o código está em repositório e o PIN está na documentação, qualquer pessoa com o aparelho e o código tem acesso. Vale deixar isso explícito ou mover o PIN para a NVS.
+3. **PIN `1337` (removido em 2026-12-02).** A senha e a tela de bloqueio foram retiradas por decisão do usuário: o aparelho liga direto no launcher. Antes servia como bloqueio de tela, não como segurança. Como o código está em repositório e o PIN está na documentação, qualquer pessoa com o aparelho e o código tem acesso. Vale deixar isso explícito ou mover o PIN para a NVS.
 
 ### Média prioridade
 

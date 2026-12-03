@@ -23,7 +23,7 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 ## Arquitetura
 
 - Lógica pura (sem Arduino) fica em `include/*.h` e é testada em `test/test_native_*`. `src/main.cpp` só desenha e lê periféricos. Lógica nova entra primeiro no header, com teste.
-- Telas do launcher: bloqueio (senha `1337`) → POST → menu → Geo (GPS, REC, HIST, RADAR) → Histórico / RuView. Detalhes em `docs/arquitetura-geomap-ruview.md`.
+- Telas do launcher: liga direto no menu, sem senha (o POST roda ao tocar no título do menu) → Geo (GPS, REC, HIST, RADAR) → Histórico / RuView. Detalhes em `docs/arquitetura-geomap-ruview.md`.
 - Partições (`partitions.csv`, 16 MB): `app0` launcher 1,5 MB, `app1` Bruce 4,25 MB, `app2` Ghost 4 MB, `app3` Marauder 2,5 MB, `app4` livre 2,75 MB, `spiffs`. Se um firmware crescer, confira a medição antes de mexer na tabela; mudar a tabela exige regravar o launcher e depois os firmwares.
 - Os firmwares gravam nas **suas próprias pastas** do SD. O launcher só lê: o `scanHistory` percorre a raiz e as subpastas de 1º nível. Só o trajeto do REC vai para `/geo`. Não altere os firmwares para gravar em outro lugar; ajuste o leitor.
 - Ghost ESP fica fora do GeoMap (arquivos `ghost*.csv` são ignorados) e ainda não tem binário no projeto.
@@ -38,13 +38,12 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.536 B de 327.680 B (9,6%), flash 446.853 B de 1.572.864 B (28,4%). Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.520 B de 327.680 B (9,6%), flash 445.365 B de 1.572.864 B (28,3%), depois de remover a senha. Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
 - Testar no hardware: touch, GPS, REC, HIST, RADAR, botão de sair no Bruce e no Marauder, gravação das partições novas.
 - Zona de "sair" por toque do Marauder usa coordenadas cruas do painel (em pé): confirmar o canto no aparelho. O botão físico é lido no `loop()` do Marauder (patch em `esp32_marauder.ino`, verificado contra o commit fixado) e na leitura do touch.
-- Decisão em aberto: reinício por software (`ESP_RST_SW`) pula a senha. Hoje o "sair" volta ao menu sem senha de propósito; se a senha deve valer, usar um marcador gravado só por `launcher_exit_reboot`.
 - Fazer uma varredura real com Marauder e Bruce e conferir pasta, nome e formato dos arquivos (o RuView e o HIST reconhecem cabeçalho `WigleWifi` ou nome `wardrive*`).
 - O RuView abre o 1º arquivo WiGLE da lista (ordem por nome, não por data).
 - Ghost ESP: sem binário, sem pasta.

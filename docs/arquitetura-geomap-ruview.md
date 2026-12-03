@@ -84,6 +84,7 @@ Build do launcher (`esp32-s3-devkitc-1`, 2026-12-02), antes e depois do RuView:
 |---|---|---|
 | Sem RuView | 31.184 B (9,5%) | 440.693 B (28,0%) |
 | Com RuView | 31.536 B (9,6%) | 446.853 B (28,4%) |
+| Sem a senha/tela de bloqueio | 31.520 B (9,6%) | 445.365 B (28,3%) |
 
 Totais: 327.680 B de RAM e 1.572.864 B de flash (slot do launcher). É medição estática: não inclui pilha nem heap em uso.
 

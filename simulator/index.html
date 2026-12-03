@@ -14,11 +14,11 @@
 <div class="bezel">
   <canvas id="tft" width="320" height="240" style="width: 640px; height: 480px;"></canvas>
 </div>
-<div class="hint">PIN Padrão: <b>1337</b> | Clique nos ícones ou no <b>(i)</b> | Use <b>&lt; MENU</b> no canto inferior esquerdo</div>
+<div class="hint">Sem senha: liga direto no menu | Clique nos ícones ou no <b>(i)</b> | Use <b>&lt; MENU</b> no canto inferior esquerdo</div>
 <script>
 const canvas = document.getElementById('tft');
 const ctx = canvas.getContext('2d');
-let state = 'LOCK'; // LOCK, BOOT, MENU, GEO
+let state = 'MENU'; // liga direto no menu (sem senha); LOCK/BOOT ficaram sem uso
 let pin = '';
 let bootLines = [];
 let infoModal = -1;

@@ -21,17 +21,13 @@ TFT_eSPI tft = TFT_eSPI();
 
 // Estados da Interface
 enum UIState {
-    STATE_LOCK_SCREEN,
-    STATE_BOOT_DIAG,
     STATE_LAUNCHER_MENU,
     STATE_GEO_RUVIEW,
     STATE_HISTORY,
     STATE_RUVIEW
 };
 
-UIState currentState = STATE_LOCK_SCREEN;
-const String MASTER_PIN = "1337";
-String enteredPin = "";
+UIState currentState = STATE_LAUNCHER_MENU;  // sem senha: liga direto no launcher
 
 // Chuva Matrix
 #define COLS 40
@@ -62,8 +58,6 @@ bool takeTap(uint16_t* x, uint16_t* y);
 // Protótipos
 void initMatrix();
 void updateMatrix();
-void drawLockScreen();
-void handleLockTouch(uint16_t x, uint16_t y);
 void runHardwareDiagnostics();
 void drawLauncherMenu();
 void handleLauncherTouch(uint16_t x, uint16_t y);
@@ -101,13 +95,9 @@ void setup() {
     tft.fillScreen(TFT_BLACK);
 
     initMatrix();
-    // Volta de um firmware pelo "sair" (reinicio por software): direto ao menu.
-    if (boot_entry_for(esp_reset_reason() == ESP_RST_SW) == BootEntry::LauncherMenu) {
-        currentState = STATE_LAUNCHER_MENU;
-        drawLauncherMenu();
-    } else {
-        drawLockScreen();
-    }
+    // Liga (ou volta de um firmware pelo "sair") direto no menu, sem senha nem diagnostico.
+    // O diagnostico (POST) roda ao tocar no titulo do menu.
+    drawLauncherMenu();
 }
 
 // Desenho do botao "sair" com TFT_eSPI (os firmwares usam o proprio callback).
@@ -158,16 +148,7 @@ void loop() {
     uint16_t x = 0, y = 0;
     bool touched = takeTap(&x, &y);
 
-    if (currentState == STATE_LOCK_SCREEN) {
-        updateMatrix();
-        drawLockScreen();
-        if (touched) {
-            handleLockTouch(x, y);
-            idle(180);
-        }
-        idle(45);
-    }
-    else if (currentState == STATE_LAUNCHER_MENU) {
+    if (currentState == STATE_LAUNCHER_MENU) {
         updateMatrix();
         drawLauncherMenu();
         if (touched) {
@@ -214,71 +195,6 @@ void updateMatrix() {
             dropY[i] = random(-60, 0);
             dropSpeed[i] = random(4, 11);
         }
-    }
-}
-
-void drawLockScreen() {
-    if (!hwStatus.touch) {
-        // Sem touch nao ha como digitar a senha: avisa em vez de parecer travado.
-        tft.setTextDatum(BC_DATUM);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_RED, TFT_BLACK);
-        tft.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
-    }
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(0x07E0);
-    tft.setTextSize(2);
-    tft.drawString("ACCESS CONTROL", 160, 22);
-
-    // Caixa do PIN
-    tft.drawRect(85, 40, 150, 26, 0x07E0);
-    String masked = "";
-    for (unsigned int i = 0; i < enteredPin.length(); i++) masked += "* ";
-    if (masked == "") masked = "_ _ _ _";
-    tft.drawString(masked, 160, 53);
-
-    // Teclado Numérico Sem Bordas (Grid 3x4)
-    const char* keys[12] = {"1","2","3","4","5","6","7","8","9","CLR","0","OK"};
-    for (int row = 0; row < 4; row++) {
-        for (int col = 0; col < 3; col++) {
-            int idx = row * 3 + col;
-            int kx = 75 + col * 85;
-            int ky = 88 + row * 38;
-            tft.setTextSize(2);
-            if (idx == 9) tft.setTextColor(TFT_RED);
-            else if (idx == 11) tft.setTextColor(TFT_CYAN);
-            else tft.setTextColor(0x07E0);
-            tft.drawString(keys[idx], kx, ky);
-        }
-    }
-}
-
-void handleLockTouch(uint16_t x, uint16_t y) {
-    if (y < 70 || x < 32) return;  // x - 32 negativo daria coluna 0 (divisao trunca para zero)
-    int col = (x - 32) / 85;
-    int row = (y - 70) / 38;
-    if (col < 0 || col > 2 || row < 0 || row > 3) return;
-
-    const char* keys[12] = {"1","2","3","4","5","6","7","8","9","CLR","0","OK"};
-    String key = keys[row * 3 + col];
-
-    if (key == "CLR") {
-        enteredPin = "";
-    } else if (key == "OK") {
-        if (enteredPin == MASTER_PIN) {
-            enteredPin = "";
-            currentState = STATE_BOOT_DIAG;
-            runHardwareDiagnostics();
-        } else {
-            tft.fillScreen(TFT_BLACK);
-            tft.setTextColor(TFT_RED);
-            tft.setTextDatum(MC_DATUM);
-            tft.drawString("ACCESS DENIED", 160, 120);
-            enteredPin = "";
-            idle(900, false);
-        }
-    } else if (enteredPin.length() < 6) {
-        enteredPin += key;
     }
 }
 
@@ -384,6 +300,13 @@ void runHardwareDiagnostics() {
 }
 
 void drawLauncherMenu() {
+    if (!hwStatus.touch) {
+        // Sem touch nao ha como escolher nada: avisa em vez de parecer travado.
+        tft.setTextDatum(BC_DATUM);
+        tft.setTextSize(1);
+        tft.setTextColor(TFT_RED, TFT_BLACK);
+        tft.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+    }
     // Barra Superior
     tft.fillRect(0, 0, 320, 18, TFT_BLACK);
     tft.drawFastHLine(0, 18, 320, 0x07E0);
@@ -434,7 +357,11 @@ void drawLauncherMenu() {
 }
 
 void handleLauncherTouch(uint16_t x, uint16_t y) {
-    if (y < 20) return;
+    if (y < 20) {
+        // Toque no titulo (a esquerda da barra): roda o diagnostico de hardware (POST).
+        if (x < 160) runHardwareDiagnostics();
+        return;
+    }
 
     int col = (x < 160) ? 0 : 1;
     int row = (y < 130) ? 0 : 1;

@@ -1,6 +1,6 @@
 # ESP32-S3 N16R8 Multi-Boot Cyber-Deck Project
 
-Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqueio por senha (`1337`), diagnóstico de hardware em tempo real (POST), suporte a múltiplos firmwares via tabela de partições OTA (`partitions.csv`) e módulo integrado **Geo Exploit / RuView**.
+Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que liga direto no menu (sem senha), diagnóstico de hardware sob demanda (POST), suporte a múltiplos firmwares via tabela de partições OTA (`partitions.csv`) e módulo integrado **Geo Exploit / RuView**.
 
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
@@ -44,7 +44,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 - O launcher fica em `ota_0`. Os firmwares mostram um botão pequeno "sair" no canto inferior direito.
 - Ao tocar em "sair", a função `launcher_exit_reboot()` aponta o boot para `ota_0` e reinicia.
 - **Botão físico (opcional):** um botão entre o GPIO 4 e o GND; segurar ~1 s faz o mesmo. Independe do touch, então funciona mesmo com a tela travada. Vale no Bruce e no Marauder (`launcher_exit_button_hold()`). O Ghost deve chamar a mesma função quando for adicionado.
-- Reinício por software (`ESP_RST_SW`) vai **direto ao menu**, sem senha nem diagnóstico. Ligar pela chave ou um crash passam por senha + POST.
+- Não há senha: ao ligar, ou ao voltar de um firmware pelo "sair", o aparelho entra **direto no menu**. O diagnóstico (POST) não roda sozinho: toque no **título "ESP32-S3 MULTI-BOOT"** (canto superior esquerdo do menu) para executá-lo. Se o touch não responder, o menu mostra um aviso em vermelho.
 - Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
 
 ## GPS básico (NEO-M8N)

@@ -40,14 +40,6 @@ inline bool exit_hit(uint16_t x, uint16_t y) {
     return exit_hit_wh(x, y, EXIT_SCREEN_W, EXIT_SCREEN_H);
 }
 
-enum class BootEntry { LockScreen, LauncherMenu };
-
-// Reinicio por software = voltou de um firmware pelo "sair": vai direto ao menu.
-// Chave liga/desliga, crash ou watchdog: senha + diagnostico.
-inline BootEntry boot_entry_for(bool isSoftwareReset) {
-    return isSoftwareReset ? BootEntry::LauncherMenu : BootEntry::LockScreen;
-}
-
 // "sair" por toque longo: em firmwares que redesenham a tela inteira (Bruce, Marauder)
 // um botao desenhado some; la a volta ao launcher e segurar o dedo na area do botao.
 constexpr uint32_t EXIT_HOLD_MS = 1000;

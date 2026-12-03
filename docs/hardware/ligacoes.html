@@ -303,7 +303,7 @@ a { color: var(--accent); }
 
 <section aria-labelledby="h-order">
   <h2 id="h-order">Ordem de montagem</h2>
-  <p class="note">Desligue, ligue um módulo, religue e confira o diagnóstico. Senha da tela de bloqueio: <span class="mono">1337</span>. Os <span class="mono">[FAIL]</span> dos módulos que ainda não foram ligados são normais.</p>
+  <p class="note">Desligue, ligue um módulo, religue e confira o diagnóstico: o aparelho liga direto no menu; toque no título <span class="mono">ESP32-S3 MULTI-BOOT</span> (canto superior esquerdo) para rodá-lo. Os <span class="mono">[FAIL]</span> dos módulos que ainda não foram ligados são normais.</p>
   <ol class="steps">
     <li><div class="body"><b>Placa + tela + touch.</b> Grave o launcher com <code>pio run -t upload</code> e abra <code>pio device monitor</code>.
       <span class="expect">Chuva Matrix na tela · Serial: "[touch] FT6336 ok" · "[OK] TOUCH FT6336"</span>
@@ -326,7 +326,7 @@ a { color: var(--accent); }
   <h2 id="h-trouble">Se algo der errado</h2>
   <div class="trouble">
     <div><b>Tela branca ou reinicia em loop</b><span>Confira CS, DC e RESET. Se reinicia no <code>tft.init()</code>, adicione <code>-DUSE_HSPI_PORT=1</code> no <code>platformio.ini</code>.</span></div>
-    <div><b>[FAIL] TOUCH FT6336</b><span>CTP_SDA/SCL trocados ou CTP_RST solto. A tela de senha mostra o aviso em vermelho.</span></div>
+    <div><b>[FAIL] TOUCH FT6336</b><span>CTP_SDA/SCL trocados ou CTP_RST solto. O menu mostra o aviso em vermelho.</span></div>
     <div><b>[FAIL] … NAO RESPONDE</b><span>Nada respondeu no SPI: CS errado, MISO solto ou falta de alimentação.</span></div>
     <div><b>[WARN] … RESPOSTA 0x..</b><span>Algo respondeu, mas não o chip esperado. Geralmente são dois CS trocados ou o MISO do SD preso.</span></div>
     <div><b>[FAIL] GPS NO DATA</b><span>TX e RX não cruzados, ou o power bank ligado na porta UART.</span></div>
