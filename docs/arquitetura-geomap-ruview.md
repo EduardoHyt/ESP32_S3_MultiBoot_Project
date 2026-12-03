@@ -61,7 +61,8 @@ Regra do projeto: lógica pura em `include/*.h` (sem Arduino, testada no PC com 
 
 - **Trajeto do launcher:** `utc,lat,lon,alt_m,sats,hdop`, um ponto por segundo com fix, arquivo `/geo/AAAAMMDD_HHMMSS.csv` (ou numerado, sem hora válida).
 - **WiGLE CSV (Marauder/Bruce):** cabeçalho `WigleWifi...` e linha `MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,...`. As colunas de lat/lon/RSSI são lidas **pelo nome no cabeçalho** (versões 1.4 e 1.6 mudam a posição); sem cabeçalho, vale o padrão 1.4 (lat 6, lon 7, RSSI 5, 11 colunas).
-- **Linhas rejeitadas:** número de campos diferente do esperado, lat/lon inválidos ou `(0,0)`. RSSI vazio, não numérico ou fora de -127..0 dBm cai na cor padrão (ciano).
+- **SSID com vírgula sem aspas** (o Marauder não usa aspas): a linha tem campos a mais, e as colunas depois do SSID são deslocadas (`history_extra`/`history_col`, até 3 vírgulas). O RuView junta o SSID de volta. Trajetos do launcher exigem o número exato de campos.
+- **Linhas rejeitadas:** campos a menos, a mais por outro motivo (mais de 3 vírgulas no SSID), lat/lon inválidos ou `(0,0)`. RSSI vazio, não numérico ou fora de -127..0 dBm cai na cor padrão (ciano).
 - **Cores por RSSI:** ≥ -60 verde, -61..-75 amarelo, ≤ -76 vermelho (faixas são decisão de projeto, ajustáveis).
 - **Distância:** `d = 10^((-59 - RSSI) / 20)` m (1 m a -59 dBm, expoente 2,0). É uma estimativa grosseira; paredes e antena mudam muito o resultado.
 
@@ -82,7 +83,7 @@ Build do launcher (`esp32-s3-devkitc-1`, 2026-12-02), antes e depois do RuView:
 | | RAM | Flash |
 |---|---|---|
 | Sem RuView | 31.184 B (9,5%) | 440.693 B (28,0%) |
-| Com RuView | 31.536 B (9,6%) | 446.593 B (28,4%) |
+| Com RuView | 31.536 B (9,6%) | 446.853 B (28,4%) |
 
 Totais: 327.680 B de RAM e 1.572.864 B de flash (slot do launcher). É medição estática: não inclui pilha nem heap em uso.
 

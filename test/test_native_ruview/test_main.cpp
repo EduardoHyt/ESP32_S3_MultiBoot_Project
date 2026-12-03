@@ -37,6 +37,20 @@ void test_parse_ssid_oculto_e_truncado() {
     TEST_ASSERT_TRUE(rv_parse(WIGLE14, "AA:BB:CC:DD:EE:05,UmNomeDeRedeMuitoMuitoLongoMesmo,[WPA2],t,1,-60,0,0,0,0,WIFI", &n));
     TEST_ASSERT_EQUAL_INT((int)sizeof(n.ssid) - 1, (int)strlen(n.ssid));
 }
+void test_parse_ssid_com_virgula_sem_aspas() {
+    RvNet n;
+    HistCols w = history_default_cols(LogKind::Wigle);
+    TEST_ASSERT_TRUE(rv_parse(w, "AA:BB:CC:DD:EE:07,Casa, Sala,[WPA2],2026-12-02 10:00:00,6,-40,-23.5,-46.6,700,5,WIFI", &n));
+    TEST_ASSERT_EQUAL_STRING("Casa, Sala", n.ssid);
+    TEST_ASSERT_EQUAL_INT(-40, n.rssi);
+    TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:07", n.mac);
+    // varias virgulas
+    TEST_ASSERT_TRUE(rv_parse(w, "AA:BB:CC:DD:EE:08,a,b,c,[WPA2],t,6,-55,0,0,0,0,WIFI", &n));
+    TEST_ASSERT_EQUAL_STRING("a,b,c", n.ssid);
+    TEST_ASSERT_EQUAL_INT(-55, n.rssi);
+    // campos a mais demais: rejeita
+    TEST_ASSERT_FALSE(rv_parse(w, "AA:BB:CC:DD:EE:09,a,b,c,d,e,[WPA2],t,6,-55,0,0,0,0,WIFI", &n));
+}
 void test_parse_sem_coluna_rssi() {
     RvNet n;
     HistCols semRssi = {6, 7, 11, -1};
@@ -119,6 +133,7 @@ int main() {
     RUN_TEST(test_parse_rejeita_cabecalho_e_lixo);
     RUN_TEST(test_parse_rejeita_rssi_invalido_ou_mac_vazio);
     RUN_TEST(test_parse_ssid_oculto_e_truncado);
+    RUN_TEST(test_parse_ssid_com_virgula_sem_aspas);
     RUN_TEST(test_parse_sem_coluna_rssi);
     RUN_TEST(test_add_dedupe_mantem_o_mais_forte);
     RUN_TEST(test_add_cheia_troca_a_mais_fraca);

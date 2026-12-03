@@ -32,11 +32,21 @@ inline uint32_t rv_tail_start(uint32_t size) {
 // uma rede vista sem fix continua sendo uma rede proxima. Falso para cabecalho, linha
 // cortada, MAC vazio ou RSSI invalido/ausente. SSID oculto fica "".
 inline bool rv_parse(const HistCols& cols, const char* line, RvNet* out) {
-    if (cols.rssi < 0 || csv_count(line) != cols.count) return false;
+    if (cols.rssi < 0) return false;
+    int ex = history_extra(cols, line);  // SSID com virgula sem aspas ocupa ex+1 campos
+    if (ex < 0) return false;
     RvNet n;
     if (!csv_field(line, 0, n.mac, sizeof(n.mac)) || n.mac[0] == '\0') return false;
-    if (!csv_field(line, 1, n.ssid, sizeof(n.ssid))) n.ssid[0] = '\0';
-    if (!wigle_rssi(line, cols.rssi, &n.rssi)) return false;
+    size_t len = 0;
+    n.ssid[0] = '\0';
+    for (int k = 0; k <= ex; k++) {  // junta os campos do SSID de volta com ','
+        char part[sizeof(n.ssid)];
+        if (!csv_field(line, 1 + k, part, sizeof(part))) break;
+        if (k > 0 && len + 1 < sizeof(n.ssid)) n.ssid[len++] = ',';
+        for (const char* p = part; *p && len + 1 < sizeof(n.ssid); p++) n.ssid[len++] = *p;
+        n.ssid[len] = '\0';
+    }
+    if (!wigle_rssi(line, history_col(cols.rssi, ex), &n.rssi)) return false;
     *out = n;
     return true;
 }

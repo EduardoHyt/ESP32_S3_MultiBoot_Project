@@ -72,10 +72,29 @@ void test_point_rejects_header_cut_and_zero() {
 }
 
 // Revisao final: achados 1-3
-void test_point_rejects_unquoted_comma_in_ssid() {
+void test_point_accepts_unquoted_comma_in_ssid() {
+    // SSID "Bar,Ze" sem aspas (Marauder): um campo a mais; lat/lon sao lidos deslocados.
     double lat = 0, lon = 0;
     const char* line = "AA:BB:CC:DD:EE:FF,Bar,Ze,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,760,5,WIFI";
-    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle), line, &lat, &lon));
+    TEST_ASSERT_TRUE(history_point(history_default_cols(LogKind::Wigle), line, &lat, &lon));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -23.5, lat);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-9, -46.6, lon);
+}
+void test_point_rejects_too_many_extra_fields_and_geotrack() {
+    double lat = 0, lon = 0;
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle),
+        "AA:BB,a,b,c,d,e,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,760,5,WIFI", &lat, &lon));  // 4 virgulas a mais
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::GeoTrack),
+        "14:32:05,-23.550520,-46.633308,760.0,8,1.2,extra", &lat, &lon));  // trajeto: exige o numero exato
+}
+void test_extra_and_col() {
+    HistCols w = history_default_cols(LogKind::Wigle);
+    TEST_ASSERT_EQUAL_INT(0, history_extra(w, "A,B,C,D,E,-70,1,2,3,4,WIFI"));
+    TEST_ASSERT_EQUAL_INT(1, history_extra(w, "A,B,B2,C,D,E,-70,1,2,3,4,WIFI"));
+    TEST_ASSERT_EQUAL_INT(-1, history_extra(w, "A,B,C"));
+    TEST_ASSERT_EQUAL_INT(0, history_col(0, 2));
+    TEST_ASSERT_EQUAL_INT(1, history_col(1, 2));
+    TEST_ASSERT_EQUAL_INT(8, history_col(6, 2));
 }
 void test_point_rejects_line_cut_in_longitude() {
     double lat = 0, lon = 0;
@@ -176,7 +195,9 @@ int main() {
     RUN_TEST(test_order_geo_newest_first);
     RUN_TEST(test_order_geo_before_wigle);
     RUN_TEST(test_order_wigle_numeric);
-    RUN_TEST(test_point_rejects_unquoted_comma_in_ssid);
+    RUN_TEST(test_point_accepts_unquoted_comma_in_ssid);
+    RUN_TEST(test_point_rejects_too_many_extra_fields_and_geotrack);
+    RUN_TEST(test_extra_and_col);
     RUN_TEST(test_point_rejects_line_cut_in_longitude);
     RUN_TEST(test_cols_from_wigle16_header);
     RUN_TEST(test_cols_header_without_position_keeps_default);

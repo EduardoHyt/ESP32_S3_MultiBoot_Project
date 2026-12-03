@@ -7,14 +7,14 @@ import flash_firmwares as ff
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def app_image(chip_id=9, body=1000, sha_tail=b"\x22"):
+def app_image(chip_id=9, body=1000, sha_tail=b"\x22", magic=0xABCD5432):
     """Imagem de app ESP valida: 1 segmento, checksum alinhado a 16, SHA-256 anexado."""
     hdr = bytearray(24)
     hdr[0] = 0xE9
     hdr[1] = 1
     struct.pack_into("<H", hdr, 12, chip_id)
     hdr[23] = 1  # hash anexado
-    img = bytes(hdr) + struct.pack("<II", 0x42000020, body) + b"\x11" * body
+    img = bytes(hdr) + struct.pack("<II", 0x42000020, body) + struct.pack("<I", magic) + b"\x11" * (body - 4)
     img += b"\x00" * (15 - len(img) % 16) + b"\xab"  # padding + checksum
     return img + b"\x33" * 31 + sha_tail
 
@@ -45,6 +45,11 @@ class PartitionsTest(unittest.TestCase):
 
 
 class ImageTest(unittest.TestCase):
+    def test_bootloader_rejected(self):
+        # bootloader.bin: 0xE9, chip S3, mas sem o descritor de app no inicio do 1o segmento
+        with self.assertRaises(ValueError):
+            ff.check_image(app_image(magic=0x50), 0x440000)
+
     def test_plain_app_unchanged(self):
         app = app_image()
         self.assertEqual(ff.extract_app(app), app)

@@ -254,7 +254,7 @@ void drawLockScreen() {
 }
 
 void handleLockTouch(uint16_t x, uint16_t y) {
-    if (y < 70) return;
+    if (y < 70 || x < 32) return;  // x - 32 negativo daria coluna 0 (divisao trunca para zero)
     int col = (x - 32) / 85;
     int row = (y - 70) / 38;
     if (col < 0 || col > 2 || row < 0 || row > 3) return;
@@ -508,18 +508,23 @@ void launchPartition(const char* label) {
         tft.drawString("SWITCHING BOOT PARTITION...", 160, 110);
         tft.drawString(label, 160, 130);
         idle(700, false);
-        // Falha (ex.: particao vazia, imagem invalida) -> mostra o erro em vez de reiniciar.
-        if (esp_ota_set_boot_partition(partition) == ESP_OK) esp_restart();
+        // Falha (ex.: imagem invalida) -> mostra o erro em vez de reiniciar.
+        esp_err_t err = esp_ota_set_boot_partition(partition);
+        if (err == ESP_OK) esp_restart();
         tft.fillScreen(TFT_BLACK);
-    }
-    {
+        tft.setTextColor(TFT_RED);
+        tft.setTextSize(1);
+        tft.drawString("IMAGEM INVALIDA NA PARTICAO", 160, 105);
+        tft.drawString(esp_err_to_name(err), 160, 125);
+        tft.drawString("Regrave o .bin com tools/flash_firmwares.py", 160, 145);
+    } else {
         tft.setTextColor(TFT_RED);
         tft.drawString("PARTITION EMPTY!", 160, 105);
         tft.setTextSize(1);
         tft.drawString("Grave o binario .bin na particao via esptool", 160, 130);
-        idle(1800, false);
-        tapLatch = TapLatch();
     }
+    idle(1800, false);
+    tapLatch = TapLatch();
 }
 
 // ---------- Tela Geo: radar, GPS ao vivo e gravacao do trajeto ----------
@@ -819,6 +824,7 @@ void scanHistory() {
         gpsPoll();
         if (f.isDirectory()) {
             for (File g = f.openNextFile(); g; g = f.openNextFile()) {
+                gpsPoll();  // pasta com muitos logs: sem isso a UART do GPS transborda
                 if (!g.isDirectory()) histConsider(g);
                 g.close();
             }
@@ -872,7 +878,8 @@ void drawHistoryList() {
         bool geo = e.kind == LogKind::GeoTrack;
         tft.setTextDatum(TL_DATUM);
         tft.setTextColor(geo ? 0x07E0 : TFT_CYAN);
-        snprintf(line, sizeof(line), "%s %.42s", geo ? "[GEO]" : "[WIG]", e.path);
+        size_t plen = strlen(e.path);
+        snprintf(line, sizeof(line), "%s %s", geo ? "[GEO]" : "[WIG]", e.path + (plen > 42 ? plen - 42 : 0));
         tft.drawString(line, 8, y + 7);
         char sz[12];
         formatSize(sz, sizeof(sz), e.size);
@@ -957,7 +964,7 @@ void showHistoryDetail(const HistEntry& e) {
             points++;
             box_add(box, lat, lon);
             char t[24];
-            if (csv_field(buf, geo ? 0 : 3, t, sizeof(t))) {
+            if (csv_field(buf, geo ? 0 : history_col(3, history_extra(cols, buf)), t, sizeof(t))) {
                 if (points == 1) strcpy(firstT, t);
                 strcpy(lastT, t);
             }
@@ -998,7 +1005,7 @@ void showHistoryDetail(const HistEntry& e) {
                 // Rede WiGLE: cor pela forca do sinal; sem RSSI valido, ciano.
                 int rssi;
                 uint16_t c = TFT_CYAN;
-                if (wigle_rssi(buf, cols.rssi, &rssi)) c = rssi_color(rssi);
+                if (wigle_rssi(buf, history_col(cols.rssi, history_extra(cols, buf)), &rssi)) c = rssi_color(rssi);
                 tft.drawPixel(px, py, c);
             }
         }

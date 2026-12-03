@@ -5,8 +5,9 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
 - configs.h: MARAUDER_CYBERDECK herda o layout da CYD 2.8" (MARAUDER_CYD_GUITION, tela em pe
   240x320) e sobrescreve no fim do arquivo so o que muda (touch FT6336, I2C, GPS, SD, LED),
   no mesmo padrao que o proprio Marauder usa para a Waveshare C5 3.5.
-- ft6336.h: "sair" por toque longo no canto inferior direito (launcher_exit.h).
-- Copia exit_logic.h e launcher_exit.h para o sketch.
+- ft6336.h e loop() do .ino: "sair" por toque longo no canto inferior direito e por botao fisico
+  (GPIO 4), via launcher_exit.h / cyberdeck_exit.h.
+- Copia exit_logic.h, launcher_exit.h e cyberdeck_exit.h para o sketch.
 Idempotente: rodar de novo nao duplica nada.
 """
 import io
@@ -89,20 +90,19 @@ FT_HOOK = """#include <Wire.h>
 
 // Cyber-Deck: segurar ~1 s no canto inferior direito volta ao launcher do multi-boot.
 // Coordenadas cruas do painel = tela em pe (rotacao 0, 240x320), que o Marauder usa.
+// O botao fisico (cyberdeck_exit.h) tambem e lido no loop() do esp32_marauder.ino.
+#include "cyberdeck_exit.h"
 #ifdef MARAUDER_CYBERDECK
-  #include "launcher_exit.h"
   #define CYBERDECK_EXIT_HOLD(down, x, y) launcher_exit_hold_wh((down), (x), (y), millis(), TFT_WIDTH, TFT_HEIGHT)
-  // Botao fisico (GPIO 4 para GND, segurar ~1 s): independe do touch. Chamado a cada leitura do touch.
-  static inline void cyberdeck_exit_button() {
-    static bool init = false;
-    if (!init) { pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP); init = true; }
-    launcher_exit_button_hold(digitalRead(EXIT_BUTTON_PIN) == LOW, millis());
-  }
-  #define CYBERDECK_EXIT_BUTTON() cyberdeck_exit_button()
 #else
   #define CYBERDECK_EXIT_HOLD(down, x, y)
-  #define CYBERDECK_EXIT_BUTTON()
 #endif"""
+
+# loop() do Marauder: le o botao fisico mesmo sem touch (trechos de esp32_marauder.ino)
+INO_INCLUDE_OLD = '#include "configs.h"\n'
+INO_INCLUDE_NEW = '#include "configs.h"\n#include "cyberdeck_exit.h"\n'
+INO_LOOP_OLD = "void loop()\n{\n  currentTime = millis();"
+INO_LOOP_NEW = "void loop()\n{\n  CYBERDECK_EXIT_BUTTON();\n  currentTime = millis();"
 
 
 def patch_file(path, edits):
@@ -135,8 +135,17 @@ def main():
                 raise SystemExit("trecho nao encontrado em ft6336.h: %r" % old[:60])
             s = s.replace(old, new, 1)
         io.open(os.path.join(sketch, "ft6336.h"), "w", encoding="utf-8", newline="\n").write(s)
+    ino_path = os.path.join(sketch, "esp32_marauder.ino")
+    ino = io.open(ino_path, encoding="utf-8").read()
+    if "cyberdeck_exit.h" not in ino:
+        for old, new in [(INO_INCLUDE_OLD, INO_INCLUDE_NEW), (INO_LOOP_OLD, INO_LOOP_NEW)]:
+            if old not in ino:
+                raise SystemExit("trecho nao encontrado em esp32_marauder.ino: %r" % old[:60])
+            ino = ino.replace(old, new, 1)
+        io.open(ino_path, "w", encoding="utf-8", newline="\n").write(ino)
     for name in ("exit_logic.h", "launcher_exit.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyberdeck_exit.h"), sketch)
     print("Marauder preparado para o Cyber-Deck")
 
 

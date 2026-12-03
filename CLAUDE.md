@@ -38,12 +38,13 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.536 B de 327.680 B (9,6%), flash 446.593 B de 1.572.864 B (28,4%). Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.536 B de 327.680 B (9,6%), flash 446.853 B de 1.572.864 B (28,4%). Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
 - Testar no hardware: touch, GPS, REC, HIST, RADAR, botão de sair no Bruce e no Marauder, gravação das partições novas.
-- Zona de "sair" por toque do Marauder usa coordenadas cruas do painel (em pé): confirmar o canto no aparelho.
+- Zona de "sair" por toque do Marauder usa coordenadas cruas do painel (em pé): confirmar o canto no aparelho. O botão físico é lido no `loop()` do Marauder (patch em `esp32_marauder.ino`, verificado contra o commit fixado) e na leitura do touch.
+- Decisão em aberto: reinício por software (`ESP_RST_SW`) pula a senha. Hoje o "sair" volta ao menu sem senha de propósito; se a senha deve valer, usar um marcador gravado só por `launcher_exit_reboot`.
 - Fazer uma varredura real com Marauder e Bruce e conferir pasta, nome e formato dos arquivos (o RuView e o HIST reconhecem cabeçalho `WigleWifi` ou nome `wardrive*`).
 - O RuView abre o 1º arquivo WiGLE da lista (ordem por nome, não por data).
 - Ghost ESP: sem binário, sem pasta.

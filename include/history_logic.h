@@ -93,12 +93,14 @@ inline int csv_count(const char* line) {
 }
 
 // Colunas de lat/lon e numero de campos esperado de cada linha de dados.
-struct HistCols { int lat; int lon; int count; int rssi = -1; };  // rssi -1 = sem coluna
+// rssi -1 = sem coluna. ssidComma: WiGLE, cuja coluna 1 (SSID) pode ter virgulas sem aspas
+// (o Marauder nao coloca aspas), o que desloca as colunas seguintes.
+struct HistCols { int lat; int lon; int count; int rssi = -1; bool ssidComma = false; };
 
 // Padrao: trajeto do launcher (GEO_LOG_HEADER) e WiGLE 1.4 (11 colunas, RSSI na 5).
 inline HistCols history_default_cols(LogKind kind) {
     if (kind == LogKind::GeoTrack) return {1, 2, 6};
-    if (kind == LogKind::Wigle) return {6, 7, 11, 5};
+    if (kind == LogKind::Wigle) return {6, 7, 11, 5, true};
     return {-1, -1, 0};
 }
 
@@ -115,17 +117,34 @@ inline bool history_cols_from_header(const char* header, HistCols* cols) {
         else if (strcmp(f, "RSSI") == 0) iRssi = i;
     }
     if (iLat < 0 || iLon < 0) return false;
-    *cols = {iLat, iLon, n, iRssi};
+    *cols = {iLat, iLon, n, iRssi, true};  // cabecalho "MAC,SSID,...": WiGLE
     return true;
 }
 
-// lat/lon da linha. Falso para cabecalho, linha cortada, numero de campos diferente do
-// esperado (ex.: SSID com virgula sem aspas), lixo, fora do mundo ou (0,0) (sem fix).
+constexpr int HIST_MAX_SSID_COMMAS = 3;
+
+// Campos a mais na linha por virgulas sem aspas no SSID: 0 = linha normal; N > 0 = o SSID
+// ocupa N+1 campos (so em WiGLE, ate HIST_MAX_SSID_COMMAS); -1 = a linha nao confere
+// (cortada, com campos a menos ou a mais por outro motivo).
+inline int history_extra(const HistCols& cols, const char* line) {
+    int n = csv_count(line);
+    if (n == cols.count) return 0;
+    if (cols.ssidComma && n > cols.count && n - cols.count <= HIST_MAX_SSID_COMMAS) return n - cols.count;
+    return -1;
+}
+
+// Indice real de uma coluna da linha: as de depois do SSID (>= 2) deslocam 'extra'.
+inline int history_col(int idx, int extra) { return idx >= 2 ? idx + extra : idx; }
+
+// lat/lon da linha. Falso para cabecalho, linha cortada, numero de campos que nao confere
+// (veja history_extra), lixo, fora do mundo ou (0,0) (sem fix).
 inline bool history_point(const HistCols& cols, const char* line, double* lat, double* lon) {
-    if (cols.lat < 0 || cols.lon < 0 || csv_count(line) != cols.count) return false;
+    if (cols.lat < 0 || cols.lon < 0) return false;
+    int ex = history_extra(cols, line);
+    if (ex < 0) return false;
     double a, b;
-    if (!history_detail::parse_coord(line, cols.lat, 90.0, &a)) return false;
-    if (!history_detail::parse_coord(line, cols.lon, 180.0, &b)) return false;
+    if (!history_detail::parse_coord(line, history_col(cols.lat, ex), 90.0, &a)) return false;
+    if (!history_detail::parse_coord(line, history_col(cols.lon, ex), 180.0, &b)) return false;
     if (a == 0.0 && b == 0.0) return false;
     *lat = a;
     *lon = b;

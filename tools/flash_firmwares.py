@@ -21,6 +21,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESP32S3_CHIP_ID = 9
+APP_DESC_MAGIC = 0xABCD5432  # esp_app_desc_t.magic_word
 SLOTS = [("bruce", "app1"), ("ghost", "app2"), ("marauder", "app3")]
 CHIP_NAMES = {0: "ESP32", 2: "ESP32-S2", 5: "ESP32-C3", 9: "ESP32-S3", 12: "ESP32-C2", 13: "ESP32-C6"}
 
@@ -86,6 +87,10 @@ def check_image(data, part_size):
     if chip != ESP32S3_CHIP_ID:
         raise ValueError("imagem compilada para o chip %s, mas a placa e ESP32-S3"
                          % CHIP_NAMES.get(chip, "id %d" % chip))
+    # Um app ESP tem o descritor (magic 0xABCD5432) no inicio do 1o segmento (offset 32).
+    # Um bootloader.bin tambem comeca com 0xE9 e e do mesmo chip, mas nao tem esse descritor.
+    if len(data) < 36 or struct.unpack_from("<I", data, 32)[0] != APP_DESC_MAGIC:
+        raise ValueError("nao e uma imagem de app (sem o descritor de app): parece bootloader ou tabela de particoes")
     if len(data) > part_size:
         raise ValueError("imagem (%d bytes) maior que a particao (%d bytes)" % (len(data), part_size))
 
@@ -129,32 +134,32 @@ def main(argv=None):
     if not chosen:
         ap.error("informe pelo menos um de --bruce, --ghost, --marauder")
 
-    tmpdir = tempfile.mkdtemp(prefix="multiboot_")
-    files = {}
-    for name, label in SLOTS:
-        if name not in chosen:
-            continue
-        with open(chosen[name], "rb") as f:
-            raw = f.read()
-        try:
-            app = extract_app(raw)
-            check_image(app, parts[label][1])
-        except ValueError as e:
-            raise SystemExit("%s (%s): %s" % (name, chosen[name], e))
-        note = " (extraido de imagem merged)" if app is not raw and app != raw else ""
-        print("%-9s -> %s @ 0x%X  %d bytes%s" % (name, label, parts[label][0], len(app), note))
-        out = os.path.join(tmpdir, name + ".bin")
-        with open(out, "wb") as f:
-            f.write(app)
-        files[name] = out
+    with tempfile.TemporaryDirectory(prefix="multiboot_") as tmpdir:  # apagado ao sair
+        files = {}
+        for name, label in SLOTS:
+            if name not in chosen:
+                continue
+            with open(chosen[name], "rb") as f:
+                raw = f.read()
+            try:
+                app = extract_app(raw)
+                check_image(app, parts[label][1])
+            except ValueError as e:
+                raise SystemExit("%s (%s): %s" % (name, chosen[name], e))
+            note = " (extraido de imagem merged)" if app is not raw and app != raw else ""
+            print("%-9s -> %s @ 0x%X  %d bytes%s" % (name, label, parts[label][0], len(app), note))
+            out = os.path.join(tmpdir, name + ".bin")
+            with open(out, "wb") as f:
+                f.write(app)
+            files[name] = out
 
-    cmd = find_esptool() if not a.dry_run else ["esptool"]
-    cmd += ["--chip", "esp32s3", "--port", a.port, "--baud", a.baud, "write_flash"]
-    cmd += build_write_args(parts, files)
-    print(" ".join(cmd))
-    if a.dry_run:
-        return 0
-    return subprocess.call(cmd)
+        cmd = find_esptool() if not a.dry_run else ["esptool"]
+        cmd += ["--chip", "esp32s3", "--port", a.port, "--baud", a.baud, "write_flash"]
+        cmd += build_write_args(parts, files)
+        print(" ".join(cmd))
+        if a.dry_run:
+            return 0
+        return subprocess.call(cmd)
 
 
 if __name__ == "__main__":
