@@ -14,7 +14,7 @@
 <div class="bezel">
   <canvas id="tft" width="320" height="240" style="width: 640px; height: 480px;"></canvas>
 </div>
-<div class="hint">Sem senha: liga direto no menu | Clique nos ícones ou no <b>(i)</b> | Use <b>&lt; MENU</b> no canto inferior esquerdo</div>
+<div class="hint">Sem senha: liga direto no menu | Clique nos ícones ou no <b>(i)</b> | Na tela Geo, <b>sair</b> fica no canto inferior direito (REC, HIST e RADAR são só ilustrativos aqui)</div>
 <script>
 const canvas = document.getElementById('tft');
 const ctx = canvas.getContext('2d');
@@ -172,10 +172,14 @@ function drawGeo() {
   ctx.fillText('GEO EXPLOIT // RUVIEW RADAR', 8, 14);
   ctx.fillText('GPS: NEO-M8N ACTIVE | SD MAP READY', 8, 28);
 
-  // Botão virtual discreto canto inferior esquerdo
-  ctx.strokeRect(4, 218, 56, 18);
+  // Barra inferior igual ao aparelho: REC, HIST, RADAR e "sair" (EXIT_BTN_X=272, 44x18)
   ctx.textAlign = 'center';
-  ctx.fillText('< MENU', 32, 230);
+  [[4, 'REC', '#00ff41'], [64, 'HIST', '#00ffff'], [124, 'RADAR', '#ffff00'], [272, 'sair', '#00ff41']]
+    .forEach(([bx, label, color]) => {
+      ctx.strokeStyle = color; ctx.fillStyle = color;
+      ctx.strokeRect(bx, 218, 44, 18);
+      ctx.fillText(label, bx + 22, 230);
+    });
 }
 
 canvas.addEventListener('click', (e) => {
@@ -209,7 +213,8 @@ canvas.addEventListener('click', (e) => {
       alert('Iniciando partição OTA do firmware selecionado no ESP32-S3!');
     }
   } else if (state === 'GEO') {
-    if (x <= 65 && y >= 210) state = 'MENU';
+    // area de toque do "sair" no aparelho: botao em (272,218) 44x18 com margem de 6 px
+    if (x >= 266 && y >= 212) state = 'MENU';
   }
 });
 

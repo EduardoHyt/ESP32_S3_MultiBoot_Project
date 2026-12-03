@@ -53,6 +53,7 @@ void gpsPoll();
 // Toque guardado durante esperas (para nao perder toques rapidos).
 TapLatch tapLatch;
 void idle(uint32_t ms, bool keepTaps = true);
+bool geoRecTick();
 bool takeTap(uint16_t* x, uint16_t* y);
 
 // Protótipos
@@ -126,6 +127,7 @@ void idle(uint32_t ms, bool keepTaps) {
     uint32_t start = millis();
     do {
         gpsPoll();
+        geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
         if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
         delay(5);
@@ -468,6 +470,7 @@ bool geoFileOpen = false;    // arquivo criado (so no primeiro ponto com fix)
 uint32_t geoPoints = 0;
 uint32_t geoLastLogMs = 0;
 uint32_t geoLastFlushMs = 0;
+bool geoRecChanged = false;  // geoRecTick gravou ou parou: a tela Geo redesenha o status
 char geoPath[40] = "";
 const char* geoErr = nullptr; // mensagem de erro do SD, se houver
 
@@ -479,6 +482,7 @@ bool ensureSd() {
 
 // Limpa uma faixa horizontal da tela Geo e redesenha grade e radar nela.
 void clearGeoBand(int16_t y, int16_t h) {
+    tft.setViewport(0, y, 320, h, false);  // recorte: coordenadas continuam absolutas
     tft.fillRect(0, y, 320, h, TFT_BLACK);
     for (int gx = 0; gx < 320; gx += 32) tft.drawFastVLine(gx, y, h, 0x0200);
     for (int gy = 0; gy < 240; gy += 32)
@@ -486,6 +490,7 @@ void clearGeoBand(int16_t y, int16_t h) {
     tft.drawCircle(160, 120, 45, 0x07E0);
     tft.drawCircle(160, 120, 90, 0x03E0);
     tft.fillCircle(160, 120, 3, TFT_RED);
+    tft.resetViewport();
 }
 
 void drawButton(int16_t x, const char* label, uint16_t color) {
@@ -574,11 +579,13 @@ void geoRecStart() {
     geoLastLogMs = 0;
 }
 
-// Grava um ponto por segundo enquanto houver fix. Retorna true se gravou.
+// Grava um ponto por segundo enquanto houver fix. Chamado pelo idle() (qualquer tela).
+// Retorna true (e marca geoRecChanged) se gravou ou parou por erro.
 bool geoRecTick() {
     if (!geoRec || gpsCurrentState() != GpsState::Fix) return false;
     if (geoLastLogMs != 0 && millis() - geoLastLogMs < GEO_LOG_PERIOD_MS) return false;
     geoLastLogMs = millis();
+    geoRecChanged = true;
     if (!geoFileOpen && !geoOpenFile()) {
         geoErr = "ERRO AO CRIAR ARQUIVO";
         geoRec = false;
@@ -599,6 +606,16 @@ bool geoRecTick() {
         geoLastFlushMs = millis();
     }
     return true;
+}
+
+// "REC" vermelho no titulo do HIST e do RADAR enquanto o trajeto esta sendo gravado.
+void drawRecBadge(int16_t y) {
+    if (!geoRec) return;
+    tft.fillCircle(287, y + 3, 3, TFT_RED);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_RED);
+    tft.drawString("REC", 294, y);
 }
 
 // Faixa de texto do GPS na tela Geo (redesenhada ~1x/s).
@@ -635,10 +652,13 @@ void drawGeoScreen() {
 
 void runGeoRuViewApp() {
     drawGeoScreen();
+    tapLatch = TapLatch();  // toque duplo no menu nao pode cair num botao desta tela
     uint32_t lastGpsDraw = millis();
     while (currentState == STATE_GEO_RUVIEW) {
         gpsPoll();
-        if (geoRecTick()) {
+        geoRecTick();
+        if (geoRecChanged) {
+            geoRecChanged = false;
             if (!geoRec) drawGeoButtons();  // parou por erro
             drawRecStatus();
         }
@@ -659,12 +679,10 @@ void runGeoRuViewApp() {
                 drawGeoButtons();
                 drawRecStatus();
             } else if (rect_hit(x, y, HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
-                geoRecStop();
-                currentState = STATE_HISTORY;
+                currentState = STATE_HISTORY;  // o REC continua gravando (idle)
                 break;
             } else if (rect_hit(x, y, RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
-                geoRecStop();
-                currentState = STATE_RUVIEW;
+                currentState = STATE_RUVIEW;   // o REC continua gravando (idle)
                 break;
             }
         }
@@ -788,6 +806,7 @@ void drawHistoryList() {
     snprintf(line, sizeof(line), "HISTORICO // %d ARQUIVO%s%s", histCount, histCount == 1 ? "" : "S",
              histTruncated ? " (LIMITE)" : "");
     tft.drawString(line, 8, 6);
+    drawRecBadge(6);
     tft.drawFastHLine(0, 18, 320, 0x07E0);
 
     if (!hwStatus.sdCard) {
@@ -806,7 +825,7 @@ void drawHistoryList() {
         tft.setTextDatum(TL_DATUM);
         tft.setTextColor(geo ? 0x07E0 : TFT_CYAN);
         size_t plen = strlen(e.path);
-        snprintf(line, sizeof(line), "%s %s", geo ? "[GEO]" : "[WIG]", e.path + (plen > 42 ? plen - 42 : 0));
+        snprintf(line, sizeof(line), "%s %s", geo ? "[GEO]" : "[WIG]", e.path + (plen > 36 ? plen - 36 : 0));
         tft.drawString(line, 8, y + 7);
         char sz[12];
         formatSize(sz, sizeof(sz), e.size);
@@ -1049,6 +1068,7 @@ void rvDraw(const HistEntry* e, int status) {
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(0x07E0);
     tft.drawString("RUVIEW // REDES PROXIMAS", 8, 4);
+    drawRecBadge(4);
     tft.drawFastHLine(0, 16, 320, 0x07E0);
 
     char line[64];

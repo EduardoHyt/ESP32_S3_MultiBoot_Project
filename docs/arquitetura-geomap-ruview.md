@@ -68,7 +68,7 @@ Regra do projeto: lógica pura em `include/*.h` (sem Arduino, testada no PC com 
 
 ## 5. Fluxos
 
-**Gravar (REC):** botão REC → `geoRecStart` → a cada volta de `runGeoRuViewApp`, `geoRecTick` grava 1 ponto/s se houver fix; `flush` a cada 5 s porque a chave pode cortar a energia. Parar ou sair fecha o arquivo. Se o arquivo do mesmo segundo já existe, usa nome numerado (sem cabeçalho duplicado).
+**Gravar (REC):** botão REC → `geoRecStart` → `geoRecTick` é chamado pelo `idle()`, então grava 1 ponto/s com fix em **qualquer tela do módulo** (Geo, HIST, RADAR), não só na Geo; `flush` a cada 5 s porque a chave pode cortar a energia. A tela Geo redesenha o status pela flag `geoRecChanged`; HIST e RADAR mostram um "REC" vermelho no título. O botão PARAR ou o "sair" da tela Geo para o menu fecham o arquivo. Pausa curta: enquanto o detalhe do histórico ou o RuView leem um arquivo do SD, o laço de leitura só lê o GPS (não grava). Se o arquivo do mesmo segundo já existe, usa nome numerado (sem cabeçalho duplicado).
 
 **Histórico:** `scanHistory` percorre a raiz do SD e as subpastas de 1º nível (por isso acha `/geo`), classifica cada `.csv`/`.log` pela 1ª linha e guarda até 64 entradas (`HistEntry`, caminhos de até 71 caracteres; maiores são ignorados). `showHistoryDetail` faz duas passadas por linha, sem carregar o arquivo inteiro: (1) resumo e caixa lat/lon, (2) desenho. Limite de 40.000 linhas por passada (mostra "(PARCIAL)"), e o "sair" cancela.
 
@@ -85,6 +85,7 @@ Build do launcher (`esp32-s3-devkitc-1`, 2026-12-02), antes e depois do RuView:
 | Sem RuView | 31.184 B (9,5%) | 440.693 B (28,0%) |
 | Com RuView | 31.536 B (9,6%) | 446.853 B (28,4%) |
 | Sem a senha/tela de bloqueio | 31.520 B (9,6%) | 445.365 B (28,3%) |
+| REC em todas as telas do módulo | 31.520 B (9,6%) | 445.749 B (28,3%) |
 
 Totais: 327.680 B de RAM e 1.572.864 B de flash (slot do launcher). É medição estática: não inclui pilha nem heap em uso.
 

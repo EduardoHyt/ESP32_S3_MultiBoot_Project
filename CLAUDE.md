@@ -32,13 +32,14 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 
 ## Armadilhas conhecidas
 
+- O `idle()` também grava o trajeto (`geoRecTick`) quando o REC está ligado: não chame `idle()` no meio de uma leitura linha a linha do SD; nesses laços use só `gpsPoll()`. Tela nova que espera toque deve limpar o latch (`tapLatch = TapLatch();`) depois de desenhar.
 - Esperas de tela: `idle(ms)` guarda o toque no latch; `idle(ms, false)` **descarta** o toque. Em laço que espera um toque (sair, fechar modal) use `idle(ms)`; `false` só para transições de tela.
 - Leitura de arquivo do SD em tela: leia por linhas, leia o GPS (`gpsPoll`) a cada poucas dezenas de linhas, deixe o "sair" cancelar e limite as linhas lidas (`HIST_DETAIL_MAX_LINES`).
 - `build_marauder.sh` altera o `cpp_flags` global do `~/.arduino15` (guarda backup `.orig-cyberdeck`).
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.520 B de 327.680 B (9,6%), flash 445.365 B de 1.572.864 B (28,3%), depois de remover a senha. Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.520 B de 327.680 B (9,6%), flash 445.749 B de 1.572.864 B (28,3%), com o REC gravando em todas as telas do módulo Geo. Sem RuView eram 31.184 B e 440.693 B. Binários: Bruce 4.159.136 B, Marauder 1.753.712 B. A PSRAM não é usada. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
