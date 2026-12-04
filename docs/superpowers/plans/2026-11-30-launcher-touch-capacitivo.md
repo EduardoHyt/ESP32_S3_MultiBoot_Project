@@ -181,8 +181,14 @@ e no env do ESP32: `test_ignore = test_native_*`.
   4. Menu → Geo → tocar "sair" (canto inf-dir) → volta ao menu sem reiniciar.
   5. Geo perto de janela: `BUSCANDO SATS` e, com fix, `FIX OK` + lat/lon; desconectar TX do GPS → `SEM DADOS` em ~3 s.
   6. Pressionar o botão RST da DevKit → senha + POST. Chamar `launcher_exit_reboot()` (temporariamente ligado a um toque longo no menu, removido depois) → volta direto ao menu.
-  7. Desconectar o FT6336 e ligar → launcher inicia, POST `[FAIL] TOUCH FT6336`, sem travar.
+  7. Desconectar o FT6336 e ligar → launcher inicia sem travar, a tela de senha mostra o aviso vermelho "TOUCH FT6336 NAO RESPONDE" e o Serial loga `[touch] FT6336 sem resposta`.
   8. Se travar em `tft.init()` (reboot em loop), adicionar `-DUSE_HSPI_PORT=1` em `build_flags`.
+  9. Tocar BRUCE com a partição `app1` vazia → mensagem "PARTITION EMPTY!" (sem reiniciar).
+  10. Toques rápidos e leves no teclado de senha → todos registram (se algum se perder, ler o touch pelo `CTP_INT`).
+  11. POST com CC1101 e NRF24 ligados → `[OK]` nos dois; tirar o CS de um deles → `[FAIL] NAO RESPONDE`.
+  12. Geo com fix → REC → andar um pouco → PARAR → HIST mostra o arquivo `[GEO]`; abrir mostra pontos, distância e o desenho. Conferir o `.csv` no PC.
+  13. Desligar pela chave durante o REC → religar → o arquivo continua legível no HIST (perde no máximo ~5 s).
+  14. Gravar um wardrive no Marauder → voltar pelo "sair" → HIST mostra o arquivo `[WIG]` (anotar a pasta e o nome reais).
 - [ ] **Step 3: Remover `-DTOUCH_DEBUG`, gravar a calibração final.**
 - [ ] **Step 4: Atualizar README e doc master:** touch capacitivo FT6336 (I2C 0x38, pinos), ordem real das partições (`app1` Bruce, `app2` Ghost, `app3` Marauder — conforme `main.cpp`), launcher em `ota_0` (não `factory`), "sair" + `launcher_exit.h`, GPS básico, como rodar `pio test -e native`.
 - [ ] **Step 5: Commit** `docs: touch capacitivo, sair e GPS`.

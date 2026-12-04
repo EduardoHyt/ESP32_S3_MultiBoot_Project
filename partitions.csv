@@ -1,9 +1,10 @@
 # Name,   Type, SubType, Offset,   Size,     Flags
+# app1 Bruce 4,25 MB (binario medido: 4.159.136 B); app2 Ghost 4 MB; app3 Marauder 2,5 MB (medido: 1.753.712 B).
 nvs,      data, nvs,     0x009000, 0x005000,
 otadata,  data, ota,     0x00E000, 0x002000,
 app0,     app,  ota_0,   0x010000, 0x180000,
-app1,     app,  ota_1,   0x190000, 0x380000,
-app2,     app,  ota_2,   0x510000, 0x380000,
-app3,     app,  ota_3,   0x890000, 0x380000,
-app4,     app,  ota_4,   0xC10000, 0x300000,
+app1,     app,  ota_1,   0x190000, 0x440000,
+app2,     app,  ota_2,   0x5D0000, 0x400000,
+app3,     app,  ota_3,   0x9D0000, 0x280000,
+app4,     app,  ota_4,   0xC50000, 0x2C0000,
 spiffs,   data, spiffs,  0xF10000, 0x0F0000,

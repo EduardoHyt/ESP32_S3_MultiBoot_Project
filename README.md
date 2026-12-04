@@ -1,12 +1,23 @@
 # ESP32-S3 N16R8 Multi-Boot Cyber-Deck Project
 
-Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqueio por senha (`1337`), diagnóstico de hardware em tempo real (POST), suporte a múltiplos firmwares via tabela de partições OTA (`partitions.csv`) e módulo integrado **Geo Exploit / RuView**.
+Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que liga direto no menu (sem senha), diagnóstico de hardware sob demanda (POST), suporte a múltiplos firmwares via tabela de partições OTA (`partitions.csv`) e módulo integrado **Geo Exploit / RuView**.
 
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
-- `partitions.csv`: Mapa de memória dividindo os 16MB de Flash entre Launcher (`app0`), Bruce (`app1`), GhostESP (`app2`), Marauder (`app3`) e partição auxiliar/SPIFFS.
-- `include/pinout_config.h`: Pinagem unificada do barramento SPI compartilhado (TFT, Touch, MicroSD, CC1101, NRF24), I2C (PN532), UART (GPS NEO-M8N) e IR.
+- `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e SPIFFS. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
+- `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532 + touch FT6336), UART (GPS NEO-M8N) e IR.
+- `include/ft6336.h` + `include/touch_logic.h`: Driver próprio do touch capacitivo FT6336.
+- `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).
+- `include/gps_logic.h`: Estado do GPS (`SEM DADOS` / `BUSCANDO SATS` / `FIX OK`) e linha de status da tela Geo.
+- `include/geo_log.h`: Gravação do trajeto (nome do arquivo, formato da linha, distância).
+- `include/history_logic.h`: Histórico (reconhece os arquivos, lê lat/lon, desenha na tela).
+- `include/rf_check.h`: Interpretação das leituras do CC1101 e do NRF24 no POST.
+- `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
+- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.2 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
+- `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
+- `include/ruview_logic.h`: Lógica pura do RuView (redes mais fortes, distância, barra).
+- `docs/arquitetura-geomap-ruview.md`: Arquitetura do GeoMap e do RuView (o que existe, formatos, memória, pendências).
 - `tools/convert_icons.py`: Script Python para converter suas imagens originais (`.png`/`.jpg`) nos arrays `RGB565` exatos para a tela TFT.
 - `simulator/index.html`: Simulador visual da tela 320x240 para testar direto no VS Code (Live Server) ou navegador.
 
@@ -20,3 +31,51 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix, bloqu
    python convert_icons.py ../assets/icons/bruce.png ../assets/icons/ghost.png ../assets/icons/marauder.png ../assets/icons/geomap.png
    ```
 4. Compile e faça o upload pelo ícone de seta (`PlatformIO: Upload`) na barra inferior do VS Code.
+
+## Ligações (montagem)
+Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `docs/hardware/ligacoes.html` (abre no navegador).
+
+## Touch capacitivo FT6336
+- A tela é ILI9341 2.8" com touch **capacitivo FT6336** no I2C, endereço `0x38`. Ele divide o barramento com o PN532 (`0x24`).
+- Ligação: `CTP_SDA` → GPIO 8, `CTP_SCL` → GPIO 18, `CTP_RST` → GPIO 2, `CTP_INT` → GPIO 17 (reservado; a leitura atual é por polling).
+- O `TFT_eSPI` cuida só da tela. O aviso de build "TOUCH_CS pin not defined" é esperado.
+- Calibração: se o toque sair espelhado ou girado, ajuste `FT6336_SWAP_XY`, `FT6336_INVERT_X` e `FT6336_INVERT_Y` (em `ft6336.h` ou via `build_flags`). Com `-DTOUCH_DEBUG`, o monitor serial mostra `[touch] raw=... -> x,y` a cada toque.
+
+## Botão "sair" e retorno ao launcher
+- O launcher fica em `ota_0`. Os firmwares mostram um botão pequeno "sair" no canto inferior direito.
+- Ao tocar em "sair", a função `launcher_exit_reboot()` aponta o boot para `ota_0` e reinicia.
+- **Botão físico (opcional):** um botão entre o GPIO 4 e o GND; segurar ~1 s faz o mesmo. Independe do touch, então funciona mesmo com a tela travada. Vale no Bruce, no Marauder e no Ghost (`launcher_exit_button_hold()`; no Ghost o botão funciona desde o início do boot).
+- Não há senha: ao ligar, ou ao voltar de um firmware pelo "sair", o aparelho entra **direto no menu**. O diagnóstico (POST) não roda sozinho: toque no **título "ESP32-S3 MULTI-BOOT"** (canto superior esquerdo do menu) para executá-lo. Se o touch não responder, o menu mostra um aviso em vermelho.
+- Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
+
+## GPS básico (NEO-M8N)
+- Fica na UART1 (RX 44, TX 43), a 9600 baud, e é lido continuamente pelo `TinyGPSPlus` em todas as telas.
+- No POST aparece `[OK] GPS NMEA` se chegou uma sentença válida em até 1,5 s e `[FAIL] GPS NO DATA` se não chegou (verifique fiação e alimentação). O fix de satélite não é exigido no POST.
+- A tela Geo mostra estado, satélites, hora UTC e lat/lon, atualizados a cada ~1 s. Para conseguir fix, teste perto de uma janela ou ao ar livre.
+
+## Gravação do trajeto (REC) e histórico (HIST)
+- Na tela Geo, **REC** (canto inferior esquerdo) liga/desliga a gravação. Só grava com fix: um ponto por segundo em `/geo/AAAAMMDD_HHMMSS.csv` (hora UTC), colunas `utc,lat,lon,alt_m,sats,hdop`. O arquivo é salvo no cartão a cada 5 s, então desligar pela chave perde no máximo os últimos segundos. A gravação **continua no HIST e no RADAR** (um "REC" vermelho aparece no título); só o "sair" da tela Geo para o menu encerra o arquivo. Enquanto o detalhe do histórico lê um arquivo grande, a gravação pausa por alguns segundos.
+- **HIST** abre a lista de varreduras do cartão: trajetos do launcher `[GEO]` e wardriving no formato WiGLE `[WIG]` (Marauder/Bruce). Procura `.csv`/`.log` na raiz e nas pastas de 1º nível e reconhece pelo conteúdo, então não importa a pasta onde cada firmware grava.
+- Tocar num item mostra pontos/redes, início e fim, distância (trajeto) e o desenho dos pontos. "sair" volta.
+- **RADAR** (RuView) lista as 8 redes mais fortes vistas no fim de um arquivo WiGLE, com SSID, MAC, RSSI, distância estimada (10^((-59 - RSSI)/20) m, grosseira) e uma barra de proximidade. **TROCA** passa para o próximo arquivo WiGLE. Lê as pastas dos firmwares como o HIST, sem mudar o Marauder nem o Bruce.
+- **Cartão microSD:** use **FAT32**. Cartões de 64 GB (SDXC) vêm em exFAT, que o launcher não lê; no Windows use o GUIFormat (o formatador normal não faz FAT32 acima de 32 GB) ou `mkfs.vfat -F 32` no Linux.
+- Os arquivos também abrem no PC (Excel) e os de wardriving podem ser enviados ao wigle.net.
+
+## POST dos rádios
+- **CC1101:** lê o registrador VERSION. `[OK]` com a versão, `[FAIL] NAO RESPONDE` (0x00/0xFF: fiação, CS ou alimentação) ou `[WARN] RESPOSTA 0x..` (algo respondeu, mas não parece um CC1101).
+- **NRF24L01:** lê o registrador SETUP_AW (1..3 = ok), com as mesmas três saídas.
+
+## Gravar os firmwares nas partições
+```bash
+pio run -e esp32-s3-devkitc-1 -t upload      # launcher (ota_0) + bootloader + tabela
+python tools/flash_firmwares.py --port COM5 --bruce bruce.bin --ghost ghost.bin --marauder marauder.bin
+python tools/flash_firmwares.py --port COM5 --marauder marauder.bin --dry-run   # só confere
+```
+O script lê os endereços do `partitions.csv` (`app1` Bruce, `app2` Ghost, `app3` Marauder), recusa imagem de outro chip ou maior que a partição e aceita imagem "merged" (extrai só o app). Atenção: cada firmware precisa ter sido compilado para ESP32-S3 com a pinagem deste projeto.
+
+## Testes
+```bash
+pio test -e native     # lógica de touch, sair, GPS, gravação, histórico e rádios (precisa de gcc no PC)
+python -m unittest discover -s tools -p "test_*.py"   # script de gravação
+pio run -e esp32-s3-devkitc-1
+```

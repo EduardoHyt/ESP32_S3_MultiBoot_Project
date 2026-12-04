@@ -5,7 +5,7 @@
 // ESP32-S3 N16R8 UNIFIED HARDWARE PINOUT
 // ==========================================
 
-// --- Shared SPI Bus (TFT + Touch + SD + RF) ---
+// --- Shared SPI Bus (TFT + SD + RF) ---
 // Nota: Use resistores pull-up de 10k Ohm nos pinos CS para evitar conflito no boot
 #define PIN_SPI_MOSI     11
 #define PIN_SPI_MISO     13
@@ -16,7 +16,6 @@
 #define PIN_TFT_DC        9
 #define PIN_TFT_RST      14
 #define PIN_TFT_BL       21
-#define PIN_TOUCH_CS      4
 #define PIN_SD_CS         5
 #define PIN_CC1101_CS     6
 #define PIN_NRF24_CS      7
@@ -24,11 +23,12 @@
 
 // --- GDO / IRQ Pins ---
 #define PIN_CC1101_GDO0  16
-#define PIN_TOUCH_IRQ    17
+#define PIN_TOUCH_IRQ    17  // CTP_INT
 
-// --- I2C Bus (PN532 NFC/RFID) ---
-#define PIN_I2C_SDA       8
-#define PIN_I2C_SCL      18
+// --- I2C Bus (PN532 NFC/RFID @0x24 + touch FT6336 @0x38) ---
+#define PIN_I2C_SDA       8   // CTP_SDA
+#define PIN_I2C_SCL      18   // CTP_SCL
+#define PIN_TOUCH_RST     2   // CTP_RST
 
 // --- UART1 (u-blox NEO-M8N GPS) ---
 #define PIN_GPS_RX       44  // Conectar ao TX do GPS
@@ -37,6 +37,10 @@
 // --- Infrared (IR TX / RX) ---
 #define PIN_IR_TX        38
 #define PIN_IR_RX        39
+
+// --- Botao "sair" (opcional): GPIO 4 para GND, segurar ~1 s volta ao launcher ---
+// O valor usado pelo codigo e EXIT_BUTTON_PIN em exit_logic.h (compartilhado com os firmwares).
+#define PIN_EXIT_BTN      4
 
 // --- Battery ADC ---
 #define PIN_BAT_ADC       1
