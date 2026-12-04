@@ -46,6 +46,8 @@ Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.
 
 ## Pendências (precisam do aparelho)
 
+Roteiro completo, na ordem: `docs/checklist-primeira-ligacao.md`.
+
 - Testar no hardware: touch, GPS, REC, HIST, RADAR, botão de sair no Bruce e no Marauder, gravação das partições novas.
 - Zona de "sair" por toque do Marauder usa coordenadas cruas do painel (em pé): confirmar o canto no aparelho. O botão físico é lido no `loop()` do Marauder (patch em `esp32_marauder.ino`, verificado contra o commit fixado) e na leitura do touch.
 - Fazer uma varredura real com Marauder e Bruce e conferir pasta, nome e formato dos arquivos (o RuView e o HIST reconhecem cabeçalho `WigleWifi` ou nome `wardrive*`).
@@ -56,5 +58,5 @@ Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.
 
 - Repositório: `EduardoHyt/ESP32_S3_MultiBoot_Project` (privado). Autor dos commits: `EduardoHyt <duhayata@gmail.com>` (já configurado neste repo). O `gh` tem duas contas logadas; confira com `gh auth status` qual está ativa antes de criar PR ou fazer push.
 - O histórico foi reescrito (autor trocado) em 2026-12-02; a cópia original está em `../ESP32_S3_MultiBoot_Project_backup.git`.
-- Branch de trabalho atual: `feature/geomap-ruview` (PR #1 para `main`).
+- PRs #1 (`feature/geomap-ruview`) e #2 (`revisao/fix-wigle-colunas`) já foram mesclados na `main`. Crie uma branch nova para cada etapa.
 - Commits e push só quando o usuário pedir.
