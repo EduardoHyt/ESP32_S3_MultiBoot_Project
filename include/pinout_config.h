@@ -42,6 +42,15 @@
 // O valor usado pelo codigo e EXIT_BUTTON_PIN em exit_logic.h (compartilhado com os firmwares).
 #define PIN_EXIT_BTN      4
 
+// --- Joystick 5D (COM no GND, chaves ativas em LOW, INPUT_PULLUP) ---
+// O RST do modulo vai no GPIO 4 (PIN_EXIT_BTN); o SET fica sem ligacao.
+// Na DevKitC-1 v1.0 o GPIO 48 tambem liga no LED RGB: nao usar o 48 como saida de LED.
+#define PIN_JOY_UP       40
+#define PIN_JOY_DOWN     41
+#define PIN_JOY_LEFT     42
+#define PIN_JOY_RIGHT    47
+#define PIN_JOY_MID      48
+
 // --- Battery ADC ---
 #define PIN_BAT_ADC       1
 

@@ -28,12 +28,14 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 - Partições (`partitions.csv`, 16 MB): `app0` launcher 1,5 MB, `app1` Bruce 4,25 MB, `app2` Ghost 4 MB, `app3` Marauder 2,5 MB, `app4` livre 2,75 MB, `spiffs`. Se um firmware crescer, confira a medição antes de mexer na tabela; mudar a tabela exige regravar o launcher e depois os firmwares.
 - Os firmwares gravam nas **suas próprias pastas** do SD. O launcher só lê: o `scanHistory` percorre a raiz e as subpastas de 1º nível. Só o trajeto do REC vai para `/geo`. Não altere os firmwares para gravar em outro lugar; ajuste o leitor.
 - Ghost ESP fica fora do GeoMap (arquivos `ghost*.csv` são ignorados). Build: `firmwares/ghost/sdkconfig.cyberdeck` (overrides sobre `configs/sdkconfig.crowpanel_advance28` do Ghost) + `patch_ghost.py` ("sair" e `GHOSTESP_OTA_SUPPORTED 0`: o OTA do Ghost gravaria no `app3`/Marauder). Decisões em `docs/superpowers/specs/2026-12-03-ghost-esp-design.md`.
+- Joystick 5D no launcher: GPIO 40/41/42/47/48 (cima/baixo/esq/dir/MID, `PIN_JOY_*`), lógica em `joystick_logic.h`. Cada tela publica os alvos que já aceita por toque com `focusSet`; o joystick move o cursor e o MID vira um toque no alvo (via `tapLatch`). LFT sem alvo à esquerda = voltar (toca no alvo `backIdx`). Spec: `docs/superpowers/specs/2026-12-04-launcher-opcao-b-design.md`.
 - "sair" dos firmwares: toque longo (~1 s) no canto inferior direito, ou botão físico GPIO 4 para GND (`EXIT_BUTTON_PIN` em `exit_logic.h`, `launcher_exit_button_hold` em `launcher_exit.h`). Qualquer firmware novo precisa chamar as duas.
 - Cartão microSD: **FAT32**. Cartão de 64 GB (SDXC) vem em exFAT e não é lido; formate com GUIFormat ou `mkfs.vfat -F 32`.
 
 ## Armadilhas conhecidas
 
 - O `idle()` também grava o trajeto (`geoRecTick`) quando o REC está ligado: não chame `idle()` no meio de uma leitura linha a linha do SD; nesses laços use só `gpsPoll()`. Tela nova que espera toque deve limpar o latch (`tapLatch = TapLatch();`) depois de desenhar.
+- Tela nova precisa chamar `focusSet` depois de desenhar; sem isso o joystick continua com os alvos da tela anterior (e o MID "toca" em lugar errado).
 - Esperas de tela: `idle(ms)` guarda o toque no latch; `idle(ms, false)` **descarta** o toque. Em laço que espera um toque (sair, fechar modal) use `idle(ms)`; `false` só para transições de tela.
 - Leitura de arquivo do SD em tela: leia por linhas, leia o GPS (`gpsPoll`) a cada poucas dezenas de linhas, deixe o "sair" cancelar e limite as linhas lidas (`HIST_DETAIL_MAX_LINES`).
 - O launcher fixa `platform = espressif32@9.0.0`. Sem versão, o PlatformIO usa a `espressif32` que o build do Bruce instala (pioarduino 55.x, core 3.3.9), e o link falha com `multiple definition of 'spi'` (TFT_eSPI x SmartRC-CC1101).
@@ -42,10 +44,11 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.0, com o framebuffer do menu): RAM 31.808 B de 327.680 B (9,7%), flash 453.285 B de 1.572.864 B (28,8%). Antes (2026-12-02, sem framebuffer): 31.520 B e 445.749 B; sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.705.632 B em `app2` de 4.194.304 B (folga 488.672 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher usa a PSRAM só para o framebuffer do menu (`menuFb`, 320x240x16 bpp = 153.600 B); sem PSRAM ele desenha direto na tela. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-04, `espressif32@9.0.0`, core 4.0.0, com o joystick 5D): RAM 31.952 B de 327.680 B (9,8%), flash 454.733 B de 1.572.864 B (28,9%). Antes do joystick (2026-12-03, com o framebuffer do menu): 31.808 B e 453.285 B. Antes (2026-12-02, sem framebuffer): 31.520 B e 445.749 B; sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.705.632 B em `app2` de 4.194.304 B (folga 488.672 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher usa a PSRAM só para o framebuffer do menu (`menuFb`, 320x240x16 bpp = 153.600 B); sem PSRAM ele desenha direto na tela. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
+- Joystick 5D no aparelho: cursor em cada tela, MID abre o item, LFT sai da Geo/Histórico/RuView, segurar baixo repete; conferir se o LED RGB da DevKit no GPIO 48 interfere.
 - Testar no hardware: touch, GPS, REC, HIST, RADAR, botão de sair no Bruce e no Marauder, gravação das partições novas.
 - Zona de "sair" por toque do Marauder usa coordenadas cruas do painel (em pé): confirmar o canto no aparelho. O botão físico é lido no `loop()` do Marauder (patch em `esp32_marauder.ino`, verificado contra o commit fixado) e na leitura do touch.
 - Fazer uma varredura real com Marauder e Bruce e conferir pasta, nome e formato dos arquivos (o RuView e o HIST reconhecem cabeçalho `WigleWifi` ou nome `wardrive*`).

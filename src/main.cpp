@@ -16,6 +16,7 @@
 #include "history_logic.h"
 #include "rssi_logic.h"
 #include "ruview_logic.h"
+#include "joystick_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -62,6 +63,30 @@ void idle(uint32_t ms, bool keepTaps = true);
 bool geoRecTick();
 bool takeTap(uint16_t* x, uint16_t* y);
 
+// Joystick 5D: cada tela publica os alvos que ja aceita por toque (focusSet); o joystick
+// move o cursor entre eles e o MID vira um toque no centro do alvo (via tapLatch).
+JoyState joyState;
+const FocusRect* focusT = nullptr;
+int focusN = 0;
+int focusIdx = -1;        // -1: sem cursor (o joystick ainda nao foi usado)
+int focusBack = -1;       // alvo que o LFT aciona quando nao ha nada a esquerda
+bool focusInFrame = false; // menu: o cursor vai no framebuffer, nao direto na tela
+bool joyUsed = false;
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame);
+JoyEvent joyPoll();
+void joyHandle(JoyEvent e, bool keepTaps);
+
+// Alvos do menu: os centros caem nas zonas do handleLauncherTouch.
+const FocusRect MENU_TARGETS[] = {
+    {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
+    {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
+    {60, 100, 40, 14},  {220, 100, 40, 14},   // (i) Bruce, (i) Ghost
+    {60, 211, 40, 14},  {220, 211, 40, 14},   // (i) Marauder, (i) Mapa
+    {20, 2, 120, 14},                         // titulo (POST)
+};
+const int MENU_TARGETS_N = sizeof(MENU_TARGETS) / sizeof(MENU_TARGETS[0]);
+const FocusRect EXIT_TARGET[] = {{EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H}};
+
 // Protótipos
 void initMatrix();
 void runHardwareDiagnostics();
@@ -87,6 +112,9 @@ void setup() {
 
     pinMode(PIN_TFT_BL, OUTPUT);
     digitalWrite(PIN_TFT_BL, HIGH);
+
+    const uint8_t joyPins[] = {PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT, PIN_JOY_MID};
+    for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
 
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -138,8 +166,71 @@ void idle(uint32_t ms, bool keepTaps) {
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
         if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        JoyEvent e = joyPoll();
+        if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
     } while (millis() - start < ms);
+}
+
+// Cursor do joystick fora do menu: contorno 3 px em volta do alvo (apaga com TFT_BLACK).
+void focusDrawCursor(uint16_t color) {
+    if (focusInFrame || focusIdx < 0 || focusIdx >= focusN) return;
+    const FocusRect& r = focusT[focusIdx];
+    tft.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, color);
+}
+
+// Chame depois de desenhar a tela. Outra lista: cursor no 1o alvo (se o joystick ja
+// foi usado). Mesma lista redesenhada (ex.: pagina do historico): mantem o indice.
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame) {
+    if (t != focusT) focusIdx = joyUsed ? 0 : -1;
+    if (focusIdx >= n) focusIdx = n > 0 ? 0 : -1;
+    focusT = t;
+    focusN = n;
+    focusBack = backIdx;
+    focusInFrame = inFrame;
+    focusDrawCursor(TFT_YELLOW);
+}
+
+JoyEvent joyPoll() {
+    uint8_t m = 0;
+    if (digitalRead(PIN_JOY_UP) == LOW) m |= JOY_UP;
+    if (digitalRead(PIN_JOY_DOWN) == LOW) m |= JOY_DOWN;
+    if (digitalRead(PIN_JOY_LEFT) == LOW) m |= JOY_LEFT;
+    if (digitalRead(PIN_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
+    if (digitalRead(PIN_JOY_MID) == LOW) m |= JOY_MID;
+    return joy_update(joyState, m, millis());
+}
+
+// "Toque" no centro do alvo i (so quando a espera guarda toques).
+void focusTap(int i, bool keepTaps) {
+    if (!keepTaps || i < 0 || i >= focusN) return;
+    uint16_t x, y;
+    focus_center(focusT[i], &x, &y);
+    latch_put(tapLatch, x, y);
+}
+
+void joyHandle(JoyEvent e, bool keepTaps) {
+    if (focusN <= 0) return;
+    if (focusIdx < 0 || focusIdx >= focusN) {
+        // 1o uso: so mostra o cursor, nao seleciona nada
+        joyUsed = true;
+        focusIdx = 0;
+        focusDrawCursor(TFT_YELLOW);
+        return;
+    }
+    joyUsed = true;
+    if (e == JoyEvent::Select) {
+        focusTap(focusIdx, keepTaps);
+        return;
+    }
+    int next = focus_move(focusT, focusN, focusIdx, e);
+    if (next != focusIdx) {
+        focusDrawCursor(TFT_BLACK);
+        focusIdx = next;
+        focusDrawCursor(TFT_YELLOW);
+    } else if (e == JoyEvent::Left) {
+        focusTap(focusBack, keepTaps);  // nada a esquerda: LFT = voltar
+    }
 }
 
 // Toque guardado primeiro; senao, le o touch agora.
@@ -159,6 +250,7 @@ void loop() {
     bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LAUNCHER_MENU) {
+        focusSet(MENU_TARGETS, MENU_TARGETS_N, -1, true);
         renderMenuFrame();
         if (touched) {
             handleLauncherTouch(x, y);
@@ -324,7 +416,7 @@ void renderMenuChrome(G& g) {
         g.setTextDatum(BC_DATUM);
         g.setTextSize(1);
         g.setTextColor(TFT_RED, TFT_BLACK);
-        g.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+        g.drawString("TOUCH NAO RESPONDE - USE O JOYSTICK", 160, 238);
     }
     // Barra Superior
     g.fillRect(0, 0, 320, 18, TFT_BLACK);
@@ -373,6 +465,12 @@ void renderMenuChrome(G& g) {
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
     // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+
+    // Cursor do joystick dentro do proprio quadro (sem desenhar direto na tela: nao pisca)
+    if (focusInFrame && focusIdx >= 0 && focusIdx < focusN) {
+        const FocusRect& r = focusT[focusIdx];
+        g.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, TFT_YELLOW);
+    }
 }
 
 // Um quadro do menu. Com framebuffer na PSRAM: compoe fora da tela e envia de uma vez
@@ -448,6 +546,8 @@ void showFirmwareInfoModal(int fwIndex) {
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(TFT_CYAN);
     tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
+    static const FocusRect MODAL_TARGET[] = {{100, 178, 120, 14}};
+    focusSet(MODAL_TARGET, 1, 0, false);  // MID ou LFT fecham
     idle(300, false);
     tapLatch = TapLatch();
     uint16_t tx, ty;
@@ -539,6 +639,13 @@ void drawGeoButtons() {
     drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
+    static const FocusRect GEO_TARGETS[] = {
+        {REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    };
+    focusSet(GEO_TARGETS, 4, 3, false);
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.
@@ -867,11 +974,22 @@ void drawHistoryList() {
     drawButton(HIST_UP_X, "ACIMA", histTop > 0 ? 0x07E0 : 0x0200);
     drawButton(HIST_DOWN_X, "ABAIXO", histTop + HIST_ROWS < histCount ? 0x07E0 : 0x0200);
     launcher_exit_draw(drawExitButton);
+
+    // Alvos: linhas visiveis, ACIMA, ABAIXO e sair (o LFT sem alvo a esquerda = sair)
+    static FocusRect histTargets[HIST_ROWS + 3];
+    int n = 0;
+    for (int i = 0; i < HIST_ROWS && histTop + i < histCount; i++)
+        histTargets[n++] = {8, (int16_t)(HIST_LIST_Y + i * HIST_ROW_H), 304, HIST_ROW_H - 2};
+    histTargets[n++] = {HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = {HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = EXIT_TARGET[0];
+    focusSet(histTargets, n, n - 1, false);
 }
 
 // Espera o toque em "sair" (o idle guarda o toque no latch; o takeTap o entrega).
 void waitExitTap() {
     launcher_exit_draw(drawExitButton);
+    focusSet(EXIT_TARGET, 1, 0, false);  // MID ou LFT saem
     tapLatch = TapLatch();
     uint16_t x, y;
     while (true) {
@@ -887,6 +1005,7 @@ const uint32_t HIST_DETAIL_MAX_LINES = 40000;
 bool histScanTick(uint32_t n) {
     if ((n & 0x3F) != 0) return false;
     gpsPoll();
+    if (joyPoll() == JoyEvent::Left) return true;  // LFT = voltar tambem cancela
     uint16_t x, y;
     return ft6336_tap(&x, &y) && exit_hit(x, y);
 }
@@ -1143,6 +1262,12 @@ void rvDraw(const HistEntry* e, int status) {
     }
     if (rvWigleCount() > 1) drawButton(RV_SWAP_X, "TROCA", TFT_CYAN);
     launcher_exit_draw(drawExitButton);
+
+    static FocusRect rvTargets[2];
+    int n = 0;
+    if (rvWigleCount() > 1) rvTargets[n++] = {RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    rvTargets[n++] = EXIT_TARGET[0];
+    focusSet(rvTargets, n, n - 1, false);
 }
 
 void runRuViewApp() {
