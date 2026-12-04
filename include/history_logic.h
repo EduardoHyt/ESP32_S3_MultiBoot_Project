@@ -79,6 +79,16 @@ inline bool parse_coord(const char* line, int idx, double limit, double* out) {
     *out = v;
     return true;
 }
+// RSSI WiGLE plausivel: inteiro em [-127, 0]. Ancora de sanidade para confirmar que o
+// deslocamento por virgula no SSID caiu nas colunas certas (o campo nessa posicao ainda
+// precisa parecer um RSSI).
+inline bool looks_like_rssi(const char* line, int idx) {
+    char f[16];
+    if (!csv_field(line, idx, f, sizeof(f)) || f[0] == '\0') return false;
+    char* end = nullptr;
+    long v = strtol(f, &end, 10);
+    return end != f && *end == '\0' && v <= 0 && v >= -127;
+}
 }  // namespace history_detail
 
 // Numero de campos da linha (respeitando aspas).
@@ -142,6 +152,13 @@ inline bool history_point(const HistCols& cols, const char* line, double* lat, d
     if (cols.lat < 0 || cols.lon < 0) return false;
     int ex = history_extra(cols, line);
     if (ex < 0) return false;
+    // Linha com campos a mais (ex > 0): so confiamos no deslocamento (virgula sem aspas no
+    // SSID) se a coluna de RSSI deslocada ainda parecer um RSSI. Senao os campos extras vieram
+    // de outra coluna ou de uma linha corrompida, e lat/lon estariam deslocados para o lugar
+    // errado -> descarta em vez de plotar um ponto plausivel porem ERRADO.
+    if (ex > 0 && cols.rssi >= 0 &&
+        !history_detail::looks_like_rssi(line, history_col(cols.rssi, ex)))
+        return false;
     double a, b;
     if (!history_detail::parse_coord(line, history_col(cols.lat, ex), 90.0, &a)) return false;
     if (!history_detail::parse_coord(line, history_col(cols.lon, ex), 180.0, &b)) return false;

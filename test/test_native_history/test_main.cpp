@@ -102,6 +102,15 @@ void test_point_rejects_line_cut_in_longitude() {
     TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle),
                                     "AA:BB:CC:DD:EE:FF,X,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-4", &lat, &lon));
 }
+void test_point_rejects_extra_comma_outside_ssid() {
+    // Campo a mais vindo de DEPOIS da lon (nao de virgula no SSID): deslocar as colunas as
+    // cegas leria lat/lon do lugar errado e plotaria um ponto plausivel porem ERRADO.
+    // A coluna de RSSI deslocada ("-23.5") nao parece um RSSI -> a linha e descartada.
+    double lat = 0, lon = 0;
+    const char* line =
+        "AA:BB:CC:DD:EE:FF,MyWifi,[WPA2],2026-11-30 14:00:00,6,-70,-23.5,-46.6,-10.0,760,5,WIFI";
+    TEST_ASSERT_FALSE(history_point(history_default_cols(LogKind::Wigle), line, &lat, &lon));
+}
 static const char* WIGLE16_COLS =
     "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,"
     "AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type";
@@ -199,6 +208,7 @@ int main() {
     RUN_TEST(test_point_rejects_too_many_extra_fields_and_geotrack);
     RUN_TEST(test_extra_and_col);
     RUN_TEST(test_point_rejects_line_cut_in_longitude);
+    RUN_TEST(test_point_rejects_extra_comma_outside_ssid);
     RUN_TEST(test_cols_from_wigle16_header);
     RUN_TEST(test_cols_header_without_position_keeps_default);
     return UNITY_END();
