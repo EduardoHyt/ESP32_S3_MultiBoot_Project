@@ -19,6 +19,10 @@ void cyberdeck_exit_touch(bool down, uint16_t x, uint16_t y);
 // nivel baixo por ~1 s, reinicia no launcher. Chamar uma vez no app_main.
 void cyberdeck_exit_button_task_start(void);
 
+// Pulso no RST do touch FT6336 (GPIO 2) e espera ele partir (~310 ms).
+// Chamar no app_main antes da inicializacao da tela.
+void cyberdeck_touch_reset(void);
+
 #ifdef __cplusplus
 }
 #endif

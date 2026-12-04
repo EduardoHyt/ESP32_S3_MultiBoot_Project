@@ -28,7 +28,10 @@ CMAKE_NEW = CMAKE_OLD + (
 MAIN_INC_OLD = '#include "sdkconfig.h"\n'
 MAIN_INC_NEW = MAIN_INC_OLD + '#include "cyberdeck/cyberdeck_exit.h"\n'
 MAIN_OLD = "void app_main(void) {\n"
-MAIN_NEW = MAIN_OLD + "    cyberdeck_exit_button_task_start();  /* Cyber-Deck: GPIO 4 volta ao launcher */\n"
+MAIN_NEW = MAIN_OLD + (
+    "    cyberdeck_exit_button_task_start();  /* Cyber-Deck: GPIO 4 volta ao launcher */\n"
+    "    cyberdeck_touch_reset();  /* Cyber-Deck: pulso no RST do FT6336 antes do init da tela */\n"
+)
 
 # Toque longo no canto: depois da leitura do touch (coordenadas ja rotacionadas)
 DISP_INC_OLD = '#include "managers/display_manager.h"\n'

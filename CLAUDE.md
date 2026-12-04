@@ -42,7 +42,7 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.0, com o framebuffer do menu): RAM 31.808 B de 327.680 B (9,7%), flash 453.285 B de 1.572.864 B (28,8%). Antes (2026-12-02, sem framebuffer): 31.520 B e 445.749 B; sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.705.632 B em `app2` de 4.194.304 B (folga 488.672 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher usa a PSRAM só para o framebuffer do menu (`menuFb`, 320x240x16 bpp = 153.600 B); sem PSRAM ele desenha direto na tela. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.0, com o framebuffer do menu): RAM 31.808 B de 327.680 B (9,7%), flash 453.285 B de 1.572.864 B (28,8%). Antes (2026-12-02, sem framebuffer): 31.520 B e 445.749 B; sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.681.808 B em `app2` de 4.194.304 B (folga 512.496 B, 2026-12-04, com o coredump desligado; antes 3.705.632 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher usa a PSRAM só para o framebuffer do menu (`menuFb`, 320x240x16 bpp = 153.600 B); sem PSRAM ele desenha direto na tela. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
