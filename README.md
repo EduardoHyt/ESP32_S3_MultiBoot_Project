@@ -13,6 +13,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 - `include/history_logic.h`: Histórico (reconhece os arquivos, lê lat/lon, desenha na tela).
 - `include/rf_check.h`: Interpretação das leituras do CC1101 e do NRF24 no POST.
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
+- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.2 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
 - `include/ruview_logic.h`: Lógica pura do RuView (redes mais fortes, distância, barra).
@@ -43,7 +44,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 ## Botão "sair" e retorno ao launcher
 - O launcher fica em `ota_0`. Os firmwares mostram um botão pequeno "sair" no canto inferior direito.
 - Ao tocar em "sair", a função `launcher_exit_reboot()` aponta o boot para `ota_0` e reinicia.
-- **Botão físico (opcional):** um botão entre o GPIO 4 e o GND; segurar ~1 s faz o mesmo. Independe do touch, então funciona mesmo com a tela travada. Vale no Bruce e no Marauder (`launcher_exit_button_hold()`). O Ghost deve chamar a mesma função quando for adicionado.
+- **Botão físico (opcional):** um botão entre o GPIO 4 e o GND; segurar ~1 s faz o mesmo. Independe do touch, então funciona mesmo com a tela travada. Vale no Bruce, no Marauder e no Ghost (`launcher_exit_button_hold()`; no Ghost o botão funciona desde o início do boot).
 - Não há senha: ao ligar, ou ao voltar de um firmware pelo "sair", o aparelho entra **direto no menu**. O diagnóstico (POST) não roda sozinho: toque no **título "ESP32-S3 MULTI-BOOT"** (canto superior esquerdo do menu) para executá-lo. Se o touch não responder, o menu mostra um aviso em vermelho.
 - Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
 
