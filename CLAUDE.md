@@ -36,12 +36,13 @@ O `pio` não está no PATH do Windows: use `~/.platformio/penv/Scripts/pio.exe`.
 - O `idle()` também grava o trajeto (`geoRecTick`) quando o REC está ligado: não chame `idle()` no meio de uma leitura linha a linha do SD; nesses laços use só `gpsPoll()`. Tela nova que espera toque deve limpar o latch (`tapLatch = TapLatch();`) depois de desenhar.
 - Esperas de tela: `idle(ms)` guarda o toque no latch; `idle(ms, false)` **descarta** o toque. Em laço que espera um toque (sair, fechar modal) use `idle(ms)`; `false` só para transições de tela.
 - Leitura de arquivo do SD em tela: leia por linhas, leia o GPS (`gpsPoll`) a cada poucas dezenas de linhas, deixe o "sair" cancelar e limite as linhas lidas (`HIST_DETAIL_MAX_LINES`).
+- O launcher fixa `platform = espressif32@9.0.0`. Sem versão, o PlatformIO usa a `espressif32` que o build do Bruce instala (pioarduino 55.x, core 3.3.9), e o link falha com `multiple definition of 'spi'` (TFT_eSPI x SmartRC-CC1101).
 - `build_marauder.sh` altera o `cpp_flags` global do `~/.arduino15` (guarda backup `.orig-cyberdeck`).
 - Ghost: o Git Bash repassa `MSYSTEM` ao PowerShell mesmo com `env -u`; o `build_ghost.sh` remove a variável dentro do PowerShell. O CMake do Ghost exige `sdkconfig.defaults` na raiz e altera o Kconfig de Wi-Fi do ESP-IDF instalado (como no CI dele). Na v2.2.2, NFC sem `CONFIG_NFC_CHAMELEON=y` não linka.
 
 ## Medições registradas
 
-Launcher, build `esp32-s3-devkitc-1` (2026-12-02): RAM 31.520 B de 327.680 B (9,6%), flash 445.749 B de 1.572.864 B (28,3%), com o REC gravando em todas as telas do módulo Geo. Sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.705.632 B em `app2` de 4.194.304 B (folga 488.672 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher não usa a PSRAM. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
+Launcher, build `esp32-s3-devkitc-1` (2026-12-03, `espressif32@9.0.0`, core 4.0.0, com o framebuffer do menu): RAM 31.808 B de 327.680 B (9,7%), flash 453.285 B de 1.572.864 B (28,8%). Antes (2026-12-02, sem framebuffer): 31.520 B e 445.749 B; sem RuView eram 31.184 B e 440.693 B. Binários (2026-12-03, com o botão de sair): Bruce 4.157.376 B (RAM estática 128.664 B), Marauder 1.753.888 B (variáveis globais 77.424 B), Ghost 3.705.632 B em `app2` de 4.194.304 B (folga 488.672 B; DIRAM estática 273.292 B de 341.760 B, 80%; o Ghost usa a PSRAM para alocação dinâmica). O launcher usa a PSRAM só para o framebuffer do menu (`menuFb`, 320x240x16 bpp = 153.600 B); sem PSRAM ele desenha direto na tela. Atualize esta seção ao adicionar funcionalidade (regra "Sistema leve").
 
 ## Pendências (precisam do aparelho)
 
