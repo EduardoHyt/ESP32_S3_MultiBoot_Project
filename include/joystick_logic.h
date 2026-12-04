@@ -62,6 +62,15 @@ inline void focus_center(const FocusRect& r, uint16_t* x, uint16_t* y) {
     *y = (uint16_t)(r.y + r.h / 2);
 }
 
+// Lista [linhas..., botoes fixos] cujo numero de linhas mudou (ex.: pagina do historico):
+// indice equivalente na lista nova. Botao continua o mesmo botao; linha fica na faixa
+// (sem linhas: 1o botao).
+inline int focus_keep_role(int idx, int oldRows, int newRows) {
+    if (idx >= oldRows) return idx - oldRows + newRows;
+    if (newRows <= 0) return 0;
+    return idx < newRows ? idx : newRows - 1;
+}
+
 // Proximo alvo na direcao 'dir' a partir de 'cur'. -1 sem alvos; 0 se cur esta fora
 // da faixa (sem foco ainda, ou a lista encolheu); cur se nao ha alvo na direcao.
 // Escore: distancia no eixo da direcao + 2x a do outro eixo (prefere alinhados).

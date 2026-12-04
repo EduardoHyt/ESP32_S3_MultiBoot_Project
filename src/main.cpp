@@ -977,9 +977,13 @@ void drawHistoryList() {
 
     // Alvos: linhas visiveis, ACIMA, ABAIXO e sair (o LFT sem alvo a esquerda = sair)
     static FocusRect histTargets[HIST_ROWS + 3];
+    static int histTargetRows = 0;
     int n = 0;
     for (int i = 0; i < HIST_ROWS && histTop + i < histCount; i++)
         histTargets[n++] = {8, (int16_t)(HIST_LIST_Y + i * HIST_ROW_H), 304, HIST_ROW_H - 2};
+    // Troca de pagina muda o numero de linhas: o botao focado continua o mesmo botao
+    if (focusT == histTargets && focusIdx >= 0) focusIdx = focus_keep_role(focusIdx, histTargetRows, n);
+    histTargetRows = n;
     histTargets[n++] = {HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
     histTargets[n++] = {HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
     histTargets[n++] = EXIT_TARGET[0];

@@ -107,6 +107,18 @@ void test_center() {
     TEST_ASSERT_EQUAL(107, y);
 }
 
+// Lista [linhas..., ACIMA, ABAIXO, sair] que muda o numero de linhas ao trocar de pagina:
+// o botao focado continua o mesmo botao.
+void test_keep_role_button_after_page_change() {
+    TEST_ASSERT_EQUAL(8, focus_keep_role(9, 8, 7));  // ABAIXO continua ABAIXO (nao vira "sair")
+    TEST_ASSERT_EQUAL(8, focus_keep_role(3, 3, 8));  // ACIMA continua ACIMA (nao vira linha 3)
+    TEST_ASSERT_EQUAL(4, focus_keep_role(10, 8, 2)); // sair continua sair
+}
+void test_keep_role_row_clamped() {
+    TEST_ASSERT_EQUAL(2, focus_keep_role(5, 8, 3));
+    TEST_ASSERT_EQUAL(0, focus_keep_role(5, 8, 0));  // sem linhas: 1o botao
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -122,5 +134,7 @@ int main(int, char**) {
     RUN_TEST(test_move_clamps_stale_index);
     RUN_TEST(test_select_keeps_index);
     RUN_TEST(test_center);
+    RUN_TEST(test_keep_role_button_after_page_change);
+    RUN_TEST(test_keep_role_row_clamped);
     return UNITY_END();
 }
