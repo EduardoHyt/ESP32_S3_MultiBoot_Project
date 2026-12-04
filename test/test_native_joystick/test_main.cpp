@@ -66,6 +66,47 @@ void test_two_directions_none() {
         TEST_ASSERT_EQUAL(JoyEvent::None, joy_update(s, JOY_UP | JOY_LEFT, t));
 }
 
+// ---------- Foco: proximo alvo na direcao ----------
+
+// Mesmo layout de MENU_TARGETS no main.cpp; os centros caem nas zonas do handleLauncherTouch.
+static const FocusRect MENU[] = {
+    {20, 50, 120, 30},  {180, 50, 120, 30},   // 0 BRUCE, 1 GHOST
+    {20, 160, 120, 30}, {180, 160, 120, 30},  // 2 MARAUDER, 3 MAPA
+    {60, 100, 40, 14},  {220, 100, 40, 14},   // 4 (i) Bruce, 5 (i) Ghost
+    {60, 211, 40, 14},  {220, 211, 40, 14},   // 6 (i) Marauder, 7 (i) Mapa
+    {20, 2, 120, 14},                         // 8 titulo (POST)
+};
+const int MENU_N = 9;
+
+void test_move_right_and_down() {
+    TEST_ASSERT_EQUAL(1, focus_move(MENU, MENU_N, 0, JoyEvent::Right));
+    TEST_ASSERT_EQUAL(4, focus_move(MENU, MENU_N, 0, JoyEvent::Down));
+    TEST_ASSERT_EQUAL(2, focus_move(MENU, MENU_N, 4, JoyEvent::Down));
+    TEST_ASSERT_EQUAL(8, focus_move(MENU, MENU_N, 0, JoyEvent::Up));
+}
+// Sem alvo na direcao: fica onde esta (no menu o LFT nao faz nada).
+void test_left_without_target_keeps_index() {
+    TEST_ASSERT_EQUAL(0, focus_move(MENU, MENU_N, 0, JoyEvent::Left));
+    TEST_ASSERT_EQUAL(6, focus_move(MENU, MENU_N, 6, JoyEvent::Down));
+}
+void test_move_from_no_focus() {
+    TEST_ASSERT_EQUAL(0, focus_move(MENU, MENU_N, -1, JoyEvent::Down));
+}
+// Lista do historico que encolheu: indice antigo fora da faixa volta ao 0.
+void test_move_clamps_stale_index() {
+    TEST_ASSERT_EQUAL(0, focus_move(MENU, 3, 7, JoyEvent::Up));
+    TEST_ASSERT_EQUAL(-1, focus_move(MENU, 0, 2, JoyEvent::Up));
+}
+void test_select_keeps_index() {
+    TEST_ASSERT_EQUAL(5, focus_move(MENU, MENU_N, 5, JoyEvent::Select));
+}
+void test_center() {
+    uint16_t x, y;
+    focus_center(MENU[4], &x, &y);
+    TEST_ASSERT_EQUAL(80, x);
+    TEST_ASSERT_EQUAL(107, y);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -75,5 +116,11 @@ int main(int, char**) {
     RUN_TEST(test_mid_no_repeat);
     RUN_TEST(test_left_right_no_repeat);
     RUN_TEST(test_two_directions_none);
+    RUN_TEST(test_move_right_and_down);
+    RUN_TEST(test_left_without_target_keeps_index);
+    RUN_TEST(test_move_from_no_focus);
+    RUN_TEST(test_move_clamps_stale_index);
+    RUN_TEST(test_select_keeps_index);
+    RUN_TEST(test_center);
     return UNITY_END();
 }

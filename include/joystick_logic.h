@@ -52,3 +52,44 @@ inline JoyEvent joy_update(JoyState& s, uint8_t pressedMask, uint32_t nowMs) {
     }
     return JoyEvent::None;
 }
+
+// ---------- Foco: alvos que a tela ja aceita por toque ----------
+
+struct FocusRect { int16_t x, y, w, h; };
+
+inline void focus_center(const FocusRect& r, uint16_t* x, uint16_t* y) {
+    *x = (uint16_t)(r.x + r.w / 2);
+    *y = (uint16_t)(r.y + r.h / 2);
+}
+
+// Proximo alvo na direcao 'dir' a partir de 'cur'. -1 sem alvos; 0 se cur esta fora
+// da faixa (sem foco ainda, ou a lista encolheu); cur se nao ha alvo na direcao.
+// Escore: distancia no eixo da direcao + 2x a do outro eixo (prefere alinhados).
+inline int focus_move(const FocusRect* t, int n, int cur, JoyEvent dir) {
+    if (n <= 0) return -1;
+    if (cur < 0 || cur >= n) return 0;
+    if (dir == JoyEvent::None || dir == JoyEvent::Select) return cur;
+    int32_t cx = t[cur].x + t[cur].w / 2;
+    int32_t cy = t[cur].y + t[cur].h / 2;
+    int best = cur;
+    int32_t bestScore = 0;
+    for (int i = 0; i < n; i++) {
+        if (i == cur) continue;
+        int32_t dx = t[i].x + t[i].w / 2 - cx;
+        int32_t dy = t[i].y + t[i].h / 2 - cy;
+        int32_t main_, side;
+        switch (dir) {
+            case JoyEvent::Up: main_ = -dy; side = dx; break;
+            case JoyEvent::Down: main_ = dy; side = dx; break;
+            case JoyEvent::Left: main_ = -dx; side = dy; break;
+            default: main_ = dx; side = dy; break;  // Right
+        }
+        if (main_ <= 0) continue;  // so o que esta estritamente na direcao
+        int32_t score = main_ + 2 * (side < 0 ? -side : side);
+        if (best == cur || score < bestScore) {
+            best = i;
+            bestScore = score;
+        }
+    }
+    return best;
+}
