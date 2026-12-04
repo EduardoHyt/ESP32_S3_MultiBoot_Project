@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compila o Bruce para a placa Cyber-Deck (Linux; testado no Kali).
+# Compila o Bruce para a placa Cyber-Deck (Linux/Kali, ou Windows pelo Git Bash).
 # Uso: tools/build_bruce.sh [diretorio_do_bruce]   (padrao: ~/fw/bruce)
 # Saida: <bruce>/.pio/build/cyberdeck/firmware.bin
 set -euo pipefail
@@ -24,5 +24,7 @@ cp "$PROJ"/firmwares/bruce/cyberdeck/* "$DIR/boards/cyberdeck/"
 cp "$PROJ/include/exit_logic.h" "$PROJ/include/launcher_exit.h" "$DIR/boards/cyberdeck/"
 
 cd "$DIR"
-"$PIO" run -e cyberdeck
+# No Windows (Git Bash) o ESP-IDF do pioarduino recusa rodar com MSYSTEM definido
+# ("MSys/Mingw is not supported"); sem ela o build roda normal.
+env -u MSYSTEM "$PIO" run -e cyberdeck
 ls -l .pio/build/cyberdeck/firmware.bin
