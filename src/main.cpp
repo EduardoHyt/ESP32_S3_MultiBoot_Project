@@ -19,6 +19,12 @@
 
 TFT_eSPI tft = TFT_eSPI();
 
+// Framebuffer do menu na PSRAM (double-buffer): compoe o quadro fora da tela e o envia
+// de uma vez, eliminando o flicker do launcher. Se a alocacao falhar (sem PSRAM),
+// menuFbReady fica false e o menu desenha direto na tela, como antes.
+TFT_eSprite menuFb = TFT_eSprite(&tft);
+bool menuFbReady = false;
+
 // Estados da Interface
 enum UIState {
     STATE_LAUNCHER_MENU,
@@ -58,9 +64,8 @@ bool takeTap(uint16_t* x, uint16_t* y);
 
 // Protótipos
 void initMatrix();
-void updateMatrix();
 void runHardwareDiagnostics();
-void drawLauncherMenu();
+void renderMenuFrame();  // um quadro do menu (Matrix + rotulos) com double-buffer
 void handleLauncherTouch(uint16_t x, uint16_t y);
 void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
@@ -96,9 +101,12 @@ void setup() {
     tft.fillScreen(TFT_BLACK);
 
     initMatrix();
+    // Framebuffer do menu (320x240x16bpp = 150KB) na PSRAM para o double-buffer.
+    menuFb.setColorDepth(16);
+    menuFbReady = (menuFb.createSprite(320, 240) != nullptr);
     // Liga (ou volta de um firmware pelo "sair") direto no menu, sem senha nem diagnostico.
     // O diagnostico (POST) roda ao tocar no titulo do menu.
-    drawLauncherMenu();
+    renderMenuFrame();
 }
 
 // Desenho do botao "sair" com TFT_eSPI (os firmwares usam o proprio callback).
@@ -151,8 +159,7 @@ void loop() {
     bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LAUNCHER_MENU) {
-        updateMatrix();
-        drawLauncherMenu();
+        renderMenuFrame();
         if (touched) {
             handleLauncherTouch(x, y);
             idle(200);
@@ -177,20 +184,28 @@ void initMatrix() {
     }
 }
 
-void updateMatrix() {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextSize(1);
+// Limpa o alvo para preto. No sprite usa-se fillSprite (fillScreen do TFT_eSPI usa as
+// dimensoes do painel, que createSprite nao ajusta); na tela, fillScreen.
+inline void clearTarget(TFT_eSprite& g) { g.fillSprite(TFT_BLACK); }
+inline void clearTarget(TFT_eSPI& g)    { g.fillScreen(TFT_BLACK); }
+
+// Avanca e desenha a chuva Matrix no alvo g (tela ou framebuffer). Template para servir
+// tanto TFT_eSPI (tela, fallback) quanto TFT_eSprite (framebuffer na PSRAM).
+template <typename G>
+void renderMatrix(G& g) {
+    clearTarget(g);
+    g.setTextSize(1);
     for (int i = 0; i < COLS; i++) {
         int px = i * 8;
         // Rastro verde escuro
-        tft.setTextColor(0x03E0, TFT_BLACK);
+        g.setTextColor(0x03E0, TFT_BLACK);
         char c1 = (char)random(33, 126);
-        tft.drawChar(c1, px, dropY[i] - 16);
+        g.drawChar(c1, px, dropY[i] - 16);
 
         // Cabeça verde neon brilhante
-        tft.setTextColor(0x07E0, TFT_BLACK);
+        g.setTextColor(0x07E0, TFT_BLACK);
         char c2 = (char)random(33, 126);
-        tft.drawChar(c2, px, dropY[i]);
+        g.drawChar(c2, px, dropY[i]);
 
         dropY[i] += dropSpeed[i];
         if (dropY[i] > 250) {
@@ -301,61 +316,76 @@ void runHardwareDiagnostics() {
     currentState = STATE_LAUNCHER_MENU;
 }
 
-void drawLauncherMenu() {
+// Barra superior + grade 2x2 do launcher, por cima do Matrix, no alvo g.
+template <typename G>
+void renderMenuChrome(G& g) {
     if (!hwStatus.touch) {
         // Sem touch nao ha como escolher nada: avisa em vez de parecer travado.
-        tft.setTextDatum(BC_DATUM);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_RED, TFT_BLACK);
-        tft.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+        g.setTextDatum(BC_DATUM);
+        g.setTextSize(1);
+        g.setTextColor(TFT_RED, TFT_BLACK);
+        g.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
     }
     // Barra Superior
-    tft.fillRect(0, 0, 320, 18, TFT_BLACK);
-    tft.drawFastHLine(0, 18, 320, 0x07E0);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextSize(1);
-    tft.setTextColor(0x07E0);
-    tft.drawString("ESP32-S3 MULTI-BOOT", 8, 5);
-    tft.drawRect(290, 4, 22, 10, 0x07E0);
-    tft.fillRect(292, 6, 16, 6, 0x07E0);
+    g.fillRect(0, 0, 320, 18, TFT_BLACK);
+    g.drawFastHLine(0, 18, 320, 0x07E0);
+    g.setTextDatum(TL_DATUM);
+    g.setTextSize(1);
+    g.setTextColor(0x07E0);
+    g.drawString("ESP32-S3 MULTI-BOOT", 8, 5);
+    g.drawRect(290, 4, 22, 10, 0x07E0);
+    g.fillRect(292, 6, 16, 6, 0x07E0);
 
     // Grid 2x2 sem bordas (flutuando sobre o Matrix)
     // Q1: BRUCE (Top-Left)
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(TFT_CYAN);
-    tft.setTextSize(2);
-    tft.drawString("BRUCE", 80, 65);
-    tft.setTextSize(1);
-    tft.setTextColor(0x07E0);
-    tft.drawString("(i)", 80, 108);
+    g.setTextDatum(MC_DATUM);
+    g.setTextColor(TFT_CYAN);
+    g.setTextSize(2);
+    g.drawString("BRUCE", 80, 65);
+    g.setTextSize(1);
+    g.setTextColor(0x07E0);
+    g.drawString("(i)", 80, 108);
 
     // Q2: GHOST ESP (Top-Right)
-    tft.setTextColor(0x915F); // Roxo Neon
-    tft.setTextSize(2);
-    tft.drawString("GHOST ESP", 240, 65);
-    tft.setTextSize(1);
-    tft.setTextColor(0x07E0);
-    tft.drawString("(i)", 240, 108);
+    g.setTextColor(0x915F); // Roxo Neon
+    g.setTextSize(2);
+    g.drawString("GHOST ESP", 240, 65);
+    g.setTextSize(1);
+    g.setTextColor(0x07E0);
+    g.drawString("(i)", 240, 108);
 
     // Q3: MARAUDER (Bottom-Left)
-    tft.setTextColor(TFT_RED);
-    tft.setTextSize(2);
-    tft.drawString("MARAUDER", 80, 175);
-    tft.setTextSize(1);
-    tft.setTextColor(0x07E0);
-    tft.drawString("(i)", 80, 218);
+    g.setTextColor(TFT_RED);
+    g.setTextSize(2);
+    g.drawString("MARAUDER", 80, 175);
+    g.setTextSize(1);
+    g.setTextColor(0x07E0);
+    g.drawString("(i)", 80, 218);
 
     // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
-    tft.setTextColor(TFT_RED);
-    tft.setTextSize(1);
-    tft.drawString("HACKER MAP", 240, 168);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString("GEO EXPLOIT", 240, 182);
-    tft.setTextColor(0x07E0);
-    tft.drawString("(i)", 240, 218);
+    g.setTextColor(TFT_RED);
+    g.setTextSize(1);
+    g.drawString("HACKER MAP", 240, 168);
+    g.setTextColor(TFT_WHITE);
+    g.drawString("GEO EXPLOIT", 240, 182);
+    g.setTextColor(0x07E0);
+    g.drawString("(i)", 240, 218);
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
-    // tft.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+    // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+}
+
+// Um quadro do menu. Com framebuffer na PSRAM: compoe fora da tela e envia de uma vez
+// (sem flicker). Sem PSRAM (createSprite falhou): desenha direto na tela, como antes.
+void renderMenuFrame() {
+    if (menuFbReady) {
+        renderMatrix(menuFb);
+        renderMenuChrome(menuFb);
+        menuFb.pushSprite(0, 0);
+    } else {
+        renderMatrix(tft);
+        renderMenuChrome(tft);
+    }
 }
 
 void handleLauncherTouch(uint16_t x, uint16_t y) {
