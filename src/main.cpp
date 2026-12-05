@@ -80,8 +80,6 @@ void joyHandle(JoyEvent e, bool keepTaps);
 const FocusRect MENU_TARGETS[] = {
     {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
     {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
-    {60, 100, 40, 14},  {220, 100, 40, 14},   // (i) Bruce, (i) Ghost
-    {60, 211, 40, 14},  {220, 211, 40, 14},   // (i) Marauder, (i) Mapa
     {20, 2, 120, 14},                         // titulo (POST)
 };
 const int MENU_TARGETS_N = sizeof(MENU_TARGETS) / sizeof(MENU_TARGETS[0]);
@@ -92,7 +90,6 @@ void initMatrix();
 void runHardwareDiagnostics();
 void renderMenuFrame();  // um quadro do menu (Matrix + rotulos) com double-buffer
 void handleLauncherTouch(uint16_t x, uint16_t y);
-void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
 void runHistoryApp();
@@ -434,34 +431,20 @@ void renderMenuChrome(G& g) {
     g.setTextColor(TFT_CYAN);
     g.setTextSize(2);
     g.drawString("BRUCE", 80, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 108);
 
     // Q2: GHOST ESP (Top-Right)
     g.setTextColor(0x915F); // Roxo Neon
-    g.setTextSize(2);
     g.drawString("GHOST ESP", 240, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 108);
 
     // Q3: MARAUDER (Bottom-Left)
     g.setTextColor(TFT_RED);
-    g.setTextSize(2);
     g.drawString("MARAUDER", 80, 175);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 218);
 
     // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
-    g.setTextColor(TFT_RED);
     g.setTextSize(1);
     g.drawString("HACKER MAP", 240, 168);
     g.setTextColor(TFT_WHITE);
     g.drawString("GEO EXPLOIT", 240, 182);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 218);
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
     // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
@@ -497,14 +480,6 @@ void handleLauncherTouch(uint16_t x, uint16_t y) {
     int row = (y < 130) ? 0 : 1;
     int fwIndex = row * 2 + col;
 
-    // Verifica se tocou na área do botão (i) na parte inferior de cada quadrante
-    bool isInfoTap = (row == 0 && y > 95) || (row == 1 && y > 205);
-
-    if (isInfoTap) {
-        showFirmwareInfoModal(fwIndex);
-        return;
-    }
-
     // Inicia o Firmware selecionado
     if (fwIndex == 0) launchPartition("app1"); // Bruce
     else if (fwIndex == 1) launchPartition("app2"); // GhostESP
@@ -512,47 +487,6 @@ void handleLauncherTouch(uint16_t x, uint16_t y) {
     else if (fwIndex == 3) {
         currentState = STATE_GEO_RUVIEW;
     }
-}
-
-void showFirmwareInfoModal(int fwIndex) {
-    tft.fillRect(20, 35, 280, 170, TFT_BLACK);
-    tft.drawRect(20, 35, 280, 170, 0x07E0);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(0x07E0);
-    tft.setTextSize(2);
-
-    if (fwIndex == 0) {
-        tft.drawString("BRUCE FIRMWARE", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Multi-tool RF (CC1101), NFC (PN532),", 32, 80);
-        tft.drawString("IR Blaster, BadUSB e analise Wi-Fi/BLE.", 32, 95);
-    } else if (fwIndex == 1) {
-        tft.drawString("GHOST ESP", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Auditoria wireless rapida, beacon spam,", 32, 80);
-        tft.drawString("deauth, captura handshake e BLE.", 32, 95);
-    } else if (fwIndex == 2) {
-        tft.drawString("ESP32 MARAUDER", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Suite ofensiva Wi-Fi/Bluetooth, Sniffer", 32, 80);
-        tft.drawString("PCAP no MicroSD, Wardriving com GPS.", 32, 95);
-    } else {
-        tft.drawString("GEO EXPLOIT / RUVIEW", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Mapa Offline SD + GPS NEO-M8N +", 32, 80);
-        tft.drawString("Scanner Bluetooth Find Hub / Tags.", 32, 95);
-    }
-
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
-    static const FocusRect MODAL_TARGET[] = {{100, 178, 120, 14}};
-    focusSet(MODAL_TARGET, 1, 0, false);  // MID ou LFT fecham
-    idle(300, false);
-    tapLatch = TapLatch();
-    uint16_t tx, ty;
-    // keepTaps=true: o idle guarda o toque no latch e o takeTap o entrega.
-    while (!takeTap(&tx, &ty)) idle(20);
 }
 
 void launchPartition(const char* label) {

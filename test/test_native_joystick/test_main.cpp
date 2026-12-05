@@ -72,22 +72,21 @@ void test_two_directions_none() {
 static const FocusRect MENU[] = {
     {20, 50, 120, 30},  {180, 50, 120, 30},   // 0 BRUCE, 1 GHOST
     {20, 160, 120, 30}, {180, 160, 120, 30},  // 2 MARAUDER, 3 MAPA
-    {60, 100, 40, 14},  {220, 100, 40, 14},   // 4 (i) Bruce, 5 (i) Ghost
-    {60, 211, 40, 14},  {220, 211, 40, 14},   // 6 (i) Marauder, 7 (i) Mapa
-    {20, 2, 120, 14},                         // 8 titulo (POST)
+    {20, 2, 120, 14},                         // 4 titulo (POST)
 };
-const int MENU_N = 9;
+const int MENU_N = 5;
 
 void test_move_right_and_down() {
     TEST_ASSERT_EQUAL(1, focus_move(MENU, MENU_N, 0, JoyEvent::Right));
-    TEST_ASSERT_EQUAL(4, focus_move(MENU, MENU_N, 0, JoyEvent::Down));
-    TEST_ASSERT_EQUAL(2, focus_move(MENU, MENU_N, 4, JoyEvent::Down));
-    TEST_ASSERT_EQUAL(8, focus_move(MENU, MENU_N, 0, JoyEvent::Up));
+    TEST_ASSERT_EQUAL(2, focus_move(MENU, MENU_N, 0, JoyEvent::Down));
+    TEST_ASSERT_EQUAL(3, focus_move(MENU, MENU_N, 1, JoyEvent::Down));
+    TEST_ASSERT_EQUAL(4, focus_move(MENU, MENU_N, 0, JoyEvent::Up));
+    TEST_ASSERT_EQUAL(4, focus_move(MENU, MENU_N, 1, JoyEvent::Up));  // GHOST sobe ao titulo
 }
 // Sem alvo na direcao: fica onde esta (no menu o LFT nao faz nada).
 void test_left_without_target_keeps_index() {
     TEST_ASSERT_EQUAL(0, focus_move(MENU, MENU_N, 0, JoyEvent::Left));
-    TEST_ASSERT_EQUAL(6, focus_move(MENU, MENU_N, 6, JoyEvent::Down));
+    TEST_ASSERT_EQUAL(2, focus_move(MENU, MENU_N, 2, JoyEvent::Down));
 }
 void test_move_from_no_focus() {
     TEST_ASSERT_EQUAL(0, focus_move(MENU, MENU_N, -1, JoyEvent::Down));
@@ -98,13 +97,13 @@ void test_move_clamps_stale_index() {
     TEST_ASSERT_EQUAL(-1, focus_move(MENU, 0, 2, JoyEvent::Up));
 }
 void test_select_keeps_index() {
-    TEST_ASSERT_EQUAL(5, focus_move(MENU, MENU_N, 5, JoyEvent::Select));
+    TEST_ASSERT_EQUAL(3, focus_move(MENU, MENU_N, 3, JoyEvent::Select));
 }
 void test_center() {
     uint16_t x, y;
-    focus_center(MENU[4], &x, &y);
+    focus_center(MENU[0], &x, &y);
     TEST_ASSERT_EQUAL(80, x);
-    TEST_ASSERT_EQUAL(107, y);
+    TEST_ASSERT_EQUAL(65, y);
 }
 
 // Lista [linhas..., ACIMA, ABAIXO, sair] que muda o numero de linhas ao trocar de pagina:
