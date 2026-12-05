@@ -151,5 +151,51 @@ class TestTiles(unittest.TestCase):
             self.assertEqual([n for n in os.listdir(os.path.dirname(c)) if n.endswith(".tmp")], [])
 
 
+class TestRender(unittest.TestCase):
+    def setUp(self):
+        from mapa import render
+        self.render = render
+        self.fonte = render.fonte_padrao()
+
+    def test_fontes_origem(self):
+        r = self.render
+        self.assertEqual(len(r.fontes_origem(12, 377, 580)), 16)
+        self.assertEqual(r.fontes_origem(17, 12137, 18591), [(15, 12137, 18591)])
+        self.assertEqual(len(r.fontes_origem(16, 6043, 9276)), 4)
+        self.assertIn((15, 12087, 18553), r.fontes_origem(16, 6043, 9276))
+
+    def test_render_sem_dados_da_fundo(self):
+        quads = self.render.desenhar_meta(14, 1511, 2319, lambda z, x, y: None, self.fonte)
+        self.assertEqual(len(quads), 16)
+        self.assertEqual({(x, y) for x, y, _ in quads},
+                         {(1511 * 4 + i, 2319 * 4 + j) for i in range(4) for j in range(4)})
+        for _, _, img in quads:
+            self.assertEqual(img.size, (256, 256))
+            self.assertEqual(img.getcolors(), [(65536, self.render.ESTILO["fundo"])])
+
+    def test_render_avenida_cor(self):
+        data = _tile("roads", 4096, [(2, {"kind": "major_road"}, [[(0, 2048), (4096, 2048)]])])
+        quads = self.render.desenhar_meta(17, 12137, 18591,
+                                          lambda z, x, y: data if (z, x, y) == (15, 12137, 18591) else None,
+                                          self.fonte)
+        por_xy = {(x, y): img for x, y, img in quads}
+        img = por_xy[(12137 * 4, 18591 * 4 + 2)]  # linha em y=512 do metatile = topo do 3o quadrado
+        self.assertEqual(img.getpixel((100, 0)), self.render.ESTILO["avenida"])
+        self.assertEqual(img.getpixel((100, 100)), self.render.ESTILO["fundo"])
+
+    def test_rotulo_prioridade(self):
+        aceitos = self.render.escolher_rotulos([(1, "Rua A", (10, 10, 60, 20)), (2, "Avenida B", (40, 12, 120, 22))],
+                                               1024, 1024)
+        self.assertEqual(aceitos, [1])
+
+    def test_rotulo_na_borda_descartado(self):
+        self.assertEqual(self.render.escolher_rotulos([(2, "Avenida", (1000, 10, 1040, 20))], 1024, 1024), [])
+
+    def test_rotulo_nome_repetido(self):
+        aceitos = self.render.escolher_rotulos([(1, "Rua A", (10, 10, 60, 20)), (1, "Rua A", (300, 300, 350, 310))],
+                                               1024, 1024)
+        self.assertEqual(aceitos, [0])
+
+
 if __name__ == "__main__":
     unittest.main()
