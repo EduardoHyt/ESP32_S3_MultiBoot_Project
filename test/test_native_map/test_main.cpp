@@ -220,6 +220,52 @@ void test_lineReader_start() {
     TEST_ASSERT_EQUAL_UINT32(1006, r.lineStart);
 }
 
+// ---------- Ao vivo: raio, seta e trajeto ----------
+
+void test_radius_px() {
+    TEST_ASSERT_INT32_WITHIN(1, 2740, map_radius_px17(-23.55, 3000));
+    TEST_ASSERT_INT32_WITHIN(1, 1370, map_radius_px17(-23.55, 1500));
+}
+
+static void assert_tip(double course, int x, int y) {
+    int16_t xs[3], ys[3];
+    map_arrow(100, 100, course, 20, xs, ys);
+    TEST_ASSERT_EQUAL(x, xs[0]);
+    TEST_ASSERT_EQUAL(y, ys[0]);
+}
+void test_arrow_ponta() {
+    assert_tip(0, 100, 80);
+    assert_tip(90, 120, 100);
+    assert_tip(180, 100, 120);
+    assert_tip(45, 114, 86);
+}
+void test_arrow_base_simetrica() {
+    int16_t xs[3], ys[3];
+    map_arrow(100, 100, 0, 20, xs, ys);
+    TEST_ASSERT_EQUAL(200, xs[1] + xs[2]);
+    TEST_ASSERT_EQUAL(ys[1], ys[2]);
+    TEST_ASSERT_TRUE(ys[1] > 100);
+}
+
+void test_trail_ordem() {
+    int32_t buf[10];
+    MapTrail t; t.xy = buf; t.cap = 5;
+    for (int i = 1; i <= 3; i++) t.push(i, i);
+    TEST_ASSERT_EQUAL(3, t.n);
+    int32_t x, y;
+    t.get(0, &x, &y); TEST_ASSERT_EQUAL_INT32(1, x); TEST_ASSERT_EQUAL_INT32(1, y);
+    t.get(2, &x, &y); TEST_ASSERT_EQUAL_INT32(3, x);
+}
+void test_trail_cheio() {
+    int32_t buf[6];
+    MapTrail t; t.xy = buf; t.cap = 3;
+    for (int i = 1; i <= 5; i++) t.push(i, i);
+    TEST_ASSERT_EQUAL(3, t.n);
+    int32_t x, y;
+    t.get(0, &x, &y); TEST_ASSERT_EQUAL_INT32(3, x);
+    t.get(2, &x, &y); TEST_ASSERT_EQUAL_INT32(5, x); TEST_ASSERT_EQUAL_INT32(5, y);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_px17_masp);
@@ -242,5 +288,10 @@ int main(int, char**) {
     RUN_TEST(test_lineReader_offsets);
     RUN_TEST(test_lineReader_offsets_longo);
     RUN_TEST(test_lineReader_start);
+    RUN_TEST(test_radius_px);
+    RUN_TEST(test_arrow_ponta);
+    RUN_TEST(test_arrow_base_simetrica);
+    RUN_TEST(test_trail_ordem);
+    RUN_TEST(test_trail_cheio);
     return UNITY_END();
 }

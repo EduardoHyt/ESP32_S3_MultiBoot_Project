@@ -152,3 +152,42 @@ inline bool map_popup_geo(const char* line, char* l1, char* l2, size_t n) {
     snprintf(l2, n, "%.5f %.5f", lat, lon);
     return true;
 }
+
+// ---------- Ao vivo: raio, seta e trajeto ----------
+
+// Metros -> pixels do zoom 17 na latitude dada (Web Mercator).
+inline int32_t map_radius_px17(double lat, double meters) {
+    const double pi = 3.14159265358979323846;
+    double mpp = 40075016.686 * cos(lat * pi / 180.0) / 33554432.0;
+    return (int32_t)floor(meters / mpp);
+}
+
+// Seta do GPS: 3 vertices; [0] = ponta (rumo 0 = para cima, 90 = direita), base a +-140 graus.
+inline void map_arrow(int16_t cx, int16_t cy, double courseDeg, int16_t len, int16_t* xs, int16_t* ys) {
+    const double pi = 3.14159265358979323846;
+    const double ang[3] = {0.0, 140.0, -140.0};
+    for (int i = 0; i < 3; i++) {
+        double r = (courseDeg + ang[i]) * pi / 180.0;
+        double l = i == 0 ? len : len * 0.6;
+        xs[i] = (int16_t)(cx + lround(l * sin(r)));
+        ys[i] = (int16_t)(cy - lround(l * cos(r)));
+    }
+}
+
+// Ultimos 'cap' pontos (pixels do zoom 17) num anel sobre um buffer externo de 2*cap int32.
+struct MapTrail {
+    int32_t* xy = nullptr;
+    int cap = 0, head = 0, n = 0;  // head = proxima posicao a escrever
+    void push(int32_t x17, int32_t y17) {
+        if (cap <= 0) return;
+        xy[2 * head] = x17;
+        xy[2 * head + 1] = y17;
+        head = (head + 1) % cap;
+        if (n < cap) n++;
+    }
+    void get(int i, int32_t* x17, int32_t* y17) const {  // i = 0 e o mais antigo
+        int k = (head - n + i + cap) % cap;
+        *x17 = xy[2 * k];
+        *y17 = xy[2 * k + 1];
+    }
+};
