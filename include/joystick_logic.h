@@ -18,7 +18,11 @@ struct JoyState {
     uint32_t rawSince = 0;    // desde quando ela esta igual
     uint8_t stable = 0;       // mascara aceita depois do debounce
     uint32_t nextRepeat = 0;  // proximo instante de repeticao (so cima/baixo)
+    uint32_t stableSince = 0; // desde quando 'stable' tem o valor atual
+    bool holdDone = false;    // joy_hold ja disparou para este aperto
 };
+
+constexpr uint32_t MAP_HOLD_MS = 600;  // MID segurado no mapa: troca mapa <-> botoes
 
 inline JoyEvent joy_event_of(uint8_t mask) {
     switch (mask) {
@@ -43,6 +47,8 @@ inline JoyEvent joy_update(JoyState& s, uint8_t pressedMask, uint32_t nowMs) {
 
     if (s.raw != s.stable) {
         s.stable = s.raw;
+        s.stableSince = nowMs;
+        s.holdDone = false;
         JoyEvent e = joy_event_of(s.stable);
         s.nextRepeat = nowMs + JOY_REPEAT_FIRST_MS;
         return e;
@@ -53,6 +59,13 @@ inline JoyEvent joy_update(JoyState& s, uint8_t pressedMask, uint32_t nowMs) {
         return joy_event_of(s.stable);
     }
     return JoyEvent::None;
+}
+
+// Verdadeiro uma vez quando 'mask' esta estavel ha ms ou mais (chame depois de joy_update).
+inline bool joy_hold(JoyState& s, uint8_t mask, uint32_t nowMs, uint32_t ms) {
+    if (s.stable != mask || s.holdDone || nowMs - s.stableSince < ms) return false;
+    s.holdDone = true;
+    return true;
 }
 
 // ---------- Foco: alvos que a tela ja aceita por toque ----------

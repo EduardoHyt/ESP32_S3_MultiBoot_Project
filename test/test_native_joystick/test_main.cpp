@@ -154,6 +154,27 @@ void test_enter_without_saved_index() {
     TEST_ASSERT_EQUAL(-1, focus_enter(2, 0, true));  // lista vazia
 }
 
+// MID segurado 600 ms: verdadeiro uma vez so.
+void test_hold_mid_uma_vez() {
+    JoyState s;
+    int vezes = 0;
+    uint32_t primeira = 0;
+    for (uint32_t t = 0; t <= 2000; t += 10) {
+        JoyEvent e = joy_update(s, JOY_MID, t);
+        if (t == 30) TEST_ASSERT_EQUAL(JoyEvent::Select, e);
+        if (joy_hold(s, JOY_MID, t, MAP_HOLD_MS)) { if (!vezes) primeira = t; vezes++; }
+    }
+    TEST_ASSERT_EQUAL(1, vezes);
+    TEST_ASSERT_EQUAL_UINT32(630, primeira);
+}
+void test_hold_soltar_antes() {
+    JoyState s;
+    for (uint32_t t = 0; t <= 1500; t += 10) {
+        joy_update(s, t <= 400 ? JOY_MID : 0, t);
+        TEST_ASSERT_FALSE(joy_hold(s, JOY_MID, t, MAP_HOLD_MS));
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -176,5 +197,7 @@ int main(int, char**) {
     RUN_TEST(test_back_event_no_repeat);
     RUN_TEST(test_enter_restores_saved_index);
     RUN_TEST(test_enter_without_saved_index);
+    RUN_TEST(test_hold_mid_uma_vez);
+    RUN_TEST(test_hold_soltar_antes);
     return UNITY_END();
 }
