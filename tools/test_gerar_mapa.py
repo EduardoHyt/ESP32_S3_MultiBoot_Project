@@ -197,5 +197,48 @@ class TestRender(unittest.TestCase):
         self.assertEqual(aceitos, [0])
 
 
+BAIRRO = (-46.672, -23.578, -46.635, -23.552)  # entorno da Av. Paulista
+
+
+class TestGerar(unittest.TestCase):
+    def setUp(self):
+        from mapa import gerar_mapa
+        self.g = gerar_mapa
+
+    def test_metatiles_cobrem_area(self):
+        metas = self.g.metatiles((-47.21, -24.06, -46.18, -23.18), 12)
+        self.assertEqual({mx for mx, _ in metas}, {377, 378, 379, 380})
+        self.assertEqual({my for _, my in metas}, {579, 580, 581, 582})
+        self.assertEqual(len(metas), 16)
+
+    def test_gerar_pula_feitos(self):
+        xs, ys = tiles.tiles_da_area(BAIRRO, 14)
+        n = len(xs) * len(ys)
+        with tempfile.TemporaryDirectory() as d:
+            r1 = self.g.gerar(None, d, [14], BAIRRO, 1, ler=lambda z, x, y: None)
+            self.assertEqual((r1["gravados"], r1["pulados"]), (n, 0))
+            r2 = self.g.gerar(None, d, [14], BAIRRO, 1, ler=lambda z, x, y: None)
+            self.assertEqual((r2["gravados"], r2["pulados"]), (0, n))
+
+    def test_gerar_so_dentro_da_area(self):
+        xs, ys = tiles.tiles_da_area(BAIRRO, 16)
+        with tempfile.TemporaryDirectory() as d:
+            self.g.gerar(None, d, [16], BAIRRO, 1, ler=lambda z, x, y: None)
+            base = os.path.join(d, "mapa", "16")
+            for x in os.listdir(base):
+                self.assertIn(int(x), xs)
+                for y in os.listdir(os.path.join(base, x)):
+                    self.assertIn(int(y.split(".")[0]), ys)
+
+    def test_compor_vista_le_565(self):
+        with tempfile.TemporaryDirectory() as d:
+            img = Image.new("RGB", (256, 256), (0, 252, 0))
+            tiles.gravar_atomico(tiles.caminho(d, 17, 48549, 74366), tiles.rgb565_be(img))
+            vista = self.g.compor_vista(d, -46.6559, -23.5614, 17)
+            self.assertEqual(vista.size, (320, 240))
+            self.assertEqual(vista.getpixel((160, 120)), (0, 252, 0))
+            self.assertEqual(vista.getpixel((0, 0)), (0, 0, 0))  # quadrado vizinho ausente: preto
+
+
 if __name__ == "__main__":
     unittest.main()
