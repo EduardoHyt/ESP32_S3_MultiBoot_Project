@@ -16,6 +16,8 @@
 #include "history_logic.h"
 #include "rssi_logic.h"
 #include "ruview_logic.h"
+#include "joystick_logic.h"
+#include "sd_info.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -62,12 +64,36 @@ void idle(uint32_t ms, bool keepTaps = true);
 bool geoRecTick();
 bool takeTap(uint16_t* x, uint16_t* y);
 
+// Joystick 5D: cada tela publica os alvos que ja aceita por toque (focusSet); o joystick
+// move o cursor entre eles e o MID vira um toque no centro do alvo (via tapLatch).
+JoyState joyState;
+const FocusRect* focusT = nullptr;
+int focusN = 0;
+int focusIdx = -1;        // -1: sem cursor (o joystick ainda nao foi usado)
+int focusBack = -1;       // alvo que o LFT aciona quando nao ha nada a esquerda
+bool focusInFrame = false; // menu: o cursor vai no framebuffer, nao direto na tela
+bool joyUsed = false;
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame);
+JoyEvent joyPoll();
+void joyHandle(JoyEvent e, bool keepTaps);
+
+// Alvos do menu (joystick e touch). O touch aceita o alvo + MENU_TOUCH_PAD de margem.
+// A ordem importa no handleLauncherTouch: 0..3 firmwares/mapa, 4 titulo.
+constexpr int16_t MENU_TOUCH_PAD = 10;
+const FocusRect MENU_TARGETS[] = {
+    {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
+    {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
+    {20, 2, 120, 14},                         // titulo (POST)
+};
+const int MENU_TARGETS_N = sizeof(MENU_TARGETS) / sizeof(MENU_TARGETS[0]);
+const FocusRect EXIT_TARGET[] = {{EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H}};
+
 // Protótipos
 void initMatrix();
 void runHardwareDiagnostics();
+bool ensureSd();
 void renderMenuFrame();  // um quadro do menu (Matrix + rotulos) com double-buffer
 void handleLauncherTouch(uint16_t x, uint16_t y);
-void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
 void runHistoryApp();
@@ -87,6 +113,10 @@ void setup() {
 
     pinMode(PIN_TFT_BL, OUTPUT);
     digitalWrite(PIN_TFT_BL, HIGH);
+
+    const uint8_t joyPins[] = {PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT, PIN_JOY_MID};
+    for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
+    pinMode(PIN_EXIT_BTN, INPUT_PULLUP);  // RST do joystick: no launcher = voltar
 
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -138,8 +168,81 @@ void idle(uint32_t ms, bool keepTaps) {
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
         if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        JoyEvent e = joyPoll();
+        if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
     } while (millis() - start < ms);
+}
+
+// Cursor do joystick fora do menu: contorno 3 px em volta do alvo (apaga com TFT_BLACK).
+void focusDrawCursor(uint16_t color) {
+    if (focusInFrame || focusIdx < 0 || focusIdx >= focusN) return;
+    const FocusRect& r = focusT[focusIdx];
+    tft.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, color);
+}
+
+// Chame depois de desenhar a tela. Outra lista: cursor no 1o alvo (se o joystick ja
+// foi usado); o menu volta ao item de onde saiu (um MID sem querer nao abre o Bruce).
+// Mesma lista redesenhada (ex.: pagina do historico): mantem o indice.
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame) {
+    static int menuSavedIdx = -1;
+    if (t != focusT) {
+        if (focusT == MENU_TARGETS) menuSavedIdx = focusIdx;
+        focusIdx = focus_enter(t == MENU_TARGETS ? menuSavedIdx : -1, n, joyUsed);
+    }
+    if (focusIdx >= n) focusIdx = n > 0 ? 0 : -1;
+    focusT = t;
+    focusN = n;
+    focusBack = backIdx;
+    focusInFrame = inFrame;
+    focusDrawCursor(TFT_YELLOW);
+}
+
+JoyEvent joyPoll() {
+    uint8_t m = 0;
+    if (digitalRead(PIN_JOY_UP) == LOW) m |= JOY_UP;
+    if (digitalRead(PIN_JOY_DOWN) == LOW) m |= JOY_DOWN;
+    if (digitalRead(PIN_JOY_LEFT) == LOW) m |= JOY_LEFT;
+    if (digitalRead(PIN_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
+    if (digitalRead(PIN_JOY_MID) == LOW) m |= JOY_MID;
+    if (digitalRead(PIN_EXIT_BTN) == LOW) m |= JOY_BACK;  // RST do modulo
+    return joy_update(joyState, m, millis());
+}
+
+// "Toque" no centro do alvo i (so quando a espera guarda toques).
+void focusTap(int i, bool keepTaps) {
+    if (!keepTaps || i < 0 || i >= focusN) return;
+    uint16_t x, y;
+    focus_center(focusT[i], &x, &y);
+    latch_put(tapLatch, x, y);
+}
+
+void joyHandle(JoyEvent e, bool keepTaps) {
+    if (focusN <= 0) return;
+    if (e == JoyEvent::Back) {
+        focusTap(focusBack, keepTaps);  // RST = voltar, com ou sem cursor (menu: nada)
+        return;
+    }
+    if (focusIdx < 0 || focusIdx >= focusN) {
+        // 1o uso: so mostra o cursor, nao seleciona nada
+        joyUsed = true;
+        focusIdx = 0;
+        focusDrawCursor(TFT_YELLOW);
+        return;
+    }
+    joyUsed = true;
+    if (e == JoyEvent::Select) {
+        focusTap(focusIdx, keepTaps);
+        return;
+    }
+    int next = focus_move(focusT, focusN, focusIdx, e);
+    if (next != focusIdx) {
+        focusDrawCursor(TFT_BLACK);
+        focusIdx = next;
+        focusDrawCursor(TFT_YELLOW);
+    } else if (e == JoyEvent::Left) {
+        focusTap(focusBack, keepTaps);  // nada a esquerda: LFT = voltar
+    }
 }
 
 // Toque guardado primeiro; senao, le o touch agora.
@@ -159,6 +262,7 @@ void loop() {
     bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LAUNCHER_MENU) {
+        focusSet(MENU_TARGETS, MENU_TARGETS_N, -1, true);
         renderMenuFrame();
         if (touched) {
             handleLauncherTouch(x, y);
@@ -263,9 +367,10 @@ void runHardwareDiagnostics() {
     idle(250, false);
 
     // 1. Teste MicroSD
-    hwStatus.sdCard = SD.begin(PIN_SD_CS);
-    typeLine(hwStatus.sdCard ? "[OK]   MICROSD 64GB FAT32" : "[FAIL] MICROSD NOT DETECTED",
-             hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
+    char sdLine[48];
+    ensureSd();
+    sd_post_line(sdLine, sizeof(sdLine), hwStatus.sdCard, hwStatus.sdCard ? SD.cardSize() : 0);
+    typeLine(sdLine, hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
 
     // 2. Teste I2C PN532 (Endereço padrão 0x24)
     Wire.beginTransmission(0x24);
@@ -324,7 +429,7 @@ void renderMenuChrome(G& g) {
         g.setTextDatum(BC_DATUM);
         g.setTextSize(1);
         g.setTextColor(TFT_RED, TFT_BLACK);
-        g.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+        g.drawString("TOUCH NAO RESPONDE - USE O JOYSTICK", 160, 238);
     }
     // Barra Superior
     g.fillRect(0, 0, 320, 18, TFT_BLACK);
@@ -336,43 +441,38 @@ void renderMenuChrome(G& g) {
     g.drawRect(290, 4, 22, 10, 0x07E0);
     g.fillRect(292, 6, 16, 6, 0x07E0);
 
-    // Grid 2x2 sem bordas (flutuando sobre o Matrix)
+    // Grid 2x2 sem bordas (flutuando sobre o Matrix). Fundo preto na area de cada nome:
+    // a chuva nao passa por cima das letras.
+    for (int i = 0; i < 4; i++)
+        g.fillRect(MENU_TARGETS[i].x, MENU_TARGETS[i].y, MENU_TARGETS[i].w, MENU_TARGETS[i].h, TFT_BLACK);
     // Q1: BRUCE (Top-Left)
     g.setTextDatum(MC_DATUM);
     g.setTextColor(TFT_CYAN);
     g.setTextSize(2);
     g.drawString("BRUCE", 80, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 108);
 
     // Q2: GHOST ESP (Top-Right)
     g.setTextColor(0x915F); // Roxo Neon
-    g.setTextSize(2);
     g.drawString("GHOST ESP", 240, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 108);
 
     // Q3: MARAUDER (Bottom-Left)
     g.setTextColor(TFT_RED);
-    g.setTextSize(2);
     g.drawString("MARAUDER", 80, 175);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 218);
 
     // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
-    g.setTextColor(TFT_RED);
     g.setTextSize(1);
     g.drawString("HACKER MAP", 240, 168);
     g.setTextColor(TFT_WHITE);
     g.drawString("GEO EXPLOIT", 240, 182);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 218);
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
     // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+
+    // Cursor do joystick dentro do proprio quadro (sem desenhar direto na tela: nao pisca)
+    if (focusInFrame && focusIdx >= 0 && focusIdx < focusN) {
+        const FocusRect& r = focusT[focusIdx];
+        g.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, TFT_YELLOW);
+    }
 }
 
 // Um quadro do menu. Com framebuffer na PSRAM: compoe fora da tela e envia de uma vez
@@ -388,71 +488,16 @@ void renderMenuFrame() {
     }
 }
 
+// Toque so vale sobre o nome (alvo + margem): toque perdido no quadrante nao abre nada.
 void handleLauncherTouch(uint16_t x, uint16_t y) {
-    if (y < 20) {
-        // Toque no titulo (a esquerda da barra): roda o diagnostico de hardware (POST).
-        if (x < 160) runHardwareDiagnostics();
-        return;
-    }
-
-    int col = (x < 160) ? 0 : 1;
-    int row = (y < 130) ? 0 : 1;
-    int fwIndex = row * 2 + col;
-
-    // Verifica se tocou na área do botão (i) na parte inferior de cada quadrante
-    bool isInfoTap = (row == 0 && y > 95) || (row == 1 && y > 205);
-
-    if (isInfoTap) {
-        showFirmwareInfoModal(fwIndex);
-        return;
-    }
-
-    // Inicia o Firmware selecionado
-    if (fwIndex == 0) launchPartition("app1"); // Bruce
+    int fwIndex = focus_hit(MENU_TARGETS, MENU_TARGETS_N, x, y, MENU_TOUCH_PAD);
+    if (fwIndex == 4) runHardwareDiagnostics();  // titulo: diagnostico de hardware (POST)
+    else if (fwIndex == 0) launchPartition("app1"); // Bruce
     else if (fwIndex == 1) launchPartition("app2"); // GhostESP
     else if (fwIndex == 2) launchPartition("app3"); // Marauder
     else if (fwIndex == 3) {
         currentState = STATE_GEO_RUVIEW;
     }
-}
-
-void showFirmwareInfoModal(int fwIndex) {
-    tft.fillRect(20, 35, 280, 170, TFT_BLACK);
-    tft.drawRect(20, 35, 280, 170, 0x07E0);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(0x07E0);
-    tft.setTextSize(2);
-
-    if (fwIndex == 0) {
-        tft.drawString("BRUCE FIRMWARE", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Multi-tool RF (CC1101), NFC (PN532),", 32, 80);
-        tft.drawString("IR Blaster, BadUSB e analise Wi-Fi/BLE.", 32, 95);
-    } else if (fwIndex == 1) {
-        tft.drawString("GHOST ESP", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Auditoria wireless rapida, beacon spam,", 32, 80);
-        tft.drawString("deauth, captura handshake e BLE.", 32, 95);
-    } else if (fwIndex == 2) {
-        tft.drawString("ESP32 MARAUDER", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Suite ofensiva Wi-Fi/Bluetooth, Sniffer", 32, 80);
-        tft.drawString("PCAP no MicroSD, Wardriving com GPS.", 32, 95);
-    } else {
-        tft.drawString("GEO EXPLOIT / RUVIEW", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Mapa Offline SD + GPS NEO-M8N +", 32, 80);
-        tft.drawString("Scanner Bluetooth Find Hub / Tags.", 32, 95);
-    }
-
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
-    idle(300, false);
-    tapLatch = TapLatch();
-    uint16_t tx, ty;
-    // keepTaps=true: o idle guarda o toque no latch e o takeTap o entrega.
-    while (!takeTap(&tx, &ty)) idle(20);
 }
 
 void launchPartition(const char* label) {
@@ -504,9 +549,19 @@ bool geoRecChanged = false;  // geoRecTick gravou ou parou: a tela Geo redesenha
 char geoPath[40] = "";
 const char* geoErr = nullptr; // mensagem de erro do SD, se houver
 
-// SD inicializa no POST; quando o boot pula o POST (volta pelo "sair"), inicializa aqui.
+// Monta o SD se preciso. Ja montado: confere abrindo a raiz (le o cartao); se falhar,
+// o cartao foi tirado ou trocado: desmonta e tenta montar de novo (sem reiniciar).
 bool ensureSd() {
-    if (!hwStatus.sdCard) hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    if (hwStatus.sdCard) {
+        File root = SD.open("/");
+        if (root) {
+            root.close();
+            return true;
+        }
+        SD.end();
+        hwStatus.sdCard = false;
+    }
+    hwStatus.sdCard = SD.begin(PIN_SD_CS);
     return hwStatus.sdCard;
 }
 
@@ -518,7 +573,7 @@ void clearGeoBand(int16_t y, int16_t h) {
     for (int gy = 0; gy < 240; gy += 32)
         if (gy >= y && gy < y + h) tft.drawFastHLine(0, gy, 320, 0x0200);
     tft.drawCircle(160, 120, 45, 0x07E0);
-    tft.drawCircle(160, 120, 90, 0x03E0);
+    tft.drawCircle(160, 120, 76, 0x03E0);  // 76: nao cruza o texto do GPS (y<=42) nem o do REC (y>=200)
     tft.fillCircle(160, 120, 3, TFT_RED);
     tft.resetViewport();
 }
@@ -539,6 +594,15 @@ void drawGeoButtons() {
     drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
+    static const FocusRect GEO_TARGETS[] = {
+        {REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    };
+    // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
+    // ou o MID no "sair".
+    focusSet(GEO_TARGETS, 4, geoRec ? -1 : 3, false);
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.
@@ -867,11 +931,26 @@ void drawHistoryList() {
     drawButton(HIST_UP_X, "ACIMA", histTop > 0 ? 0x07E0 : 0x0200);
     drawButton(HIST_DOWN_X, "ABAIXO", histTop + HIST_ROWS < histCount ? 0x07E0 : 0x0200);
     launcher_exit_draw(drawExitButton);
+
+    // Alvos: linhas visiveis, ACIMA, ABAIXO e sair (o LFT sem alvo a esquerda = sair)
+    static FocusRect histTargets[HIST_ROWS + 3];
+    static int histTargetRows = 0;
+    int n = 0;
+    for (int i = 0; i < HIST_ROWS && histTop + i < histCount; i++)
+        histTargets[n++] = {8, (int16_t)(HIST_LIST_Y + i * HIST_ROW_H), 304, HIST_ROW_H - 2};
+    // Troca de pagina muda o numero de linhas: o botao focado continua o mesmo botao
+    if (focusT == histTargets && focusIdx >= 0) focusIdx = focus_keep_role(focusIdx, histTargetRows, n);
+    histTargetRows = n;
+    histTargets[n++] = {HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = {HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = EXIT_TARGET[0];
+    focusSet(histTargets, n, n - 1, false);
 }
 
 // Espera o toque em "sair" (o idle guarda o toque no latch; o takeTap o entrega).
 void waitExitTap() {
     launcher_exit_draw(drawExitButton);
+    focusSet(EXIT_TARGET, 1, 0, false);  // MID ou LFT saem
     tapLatch = TapLatch();
     uint16_t x, y;
     while (true) {
@@ -887,6 +966,8 @@ const uint32_t HIST_DETAIL_MAX_LINES = 40000;
 bool histScanTick(uint32_t n) {
     if ((n & 0x3F) != 0) return false;
     gpsPoll();
+    JoyEvent je = joyPoll();
+    if (je == JoyEvent::Left || je == JoyEvent::Back) return true;  // LFT/RST = voltar tambem cancela
     uint16_t x, y;
     return ft6336_tap(&x, &y) && exit_hit(x, y);
 }
@@ -1143,6 +1224,12 @@ void rvDraw(const HistEntry* e, int status) {
     }
     if (rvWigleCount() > 1) drawButton(RV_SWAP_X, "TROCA", TFT_CYAN);
     launcher_exit_draw(drawExitButton);
+
+    static FocusRect rvTargets[2];
+    int n = 0;
+    if (rvWigleCount() > 1) rvTargets[n++] = {RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    rvTargets[n++] = EXIT_TARGET[0];
+    focusSet(rvTargets, n, n - 1, false);
 }
 
 void runRuViewApp() {
