@@ -51,6 +51,8 @@ Launcher, build `esp32-s3-devkitc-1` (2026-12-04, `espressif32@9.0.0`, core 4.0.
 
 ## Pendências (precisam do aparelho)
 
+Roteiro completo, na ordem: `docs/checklist-primeira-ligacao.md`.
+
 - Atualização própria dos firmwares (verificado em 2026-12-05): o Bruce do commit usado não tem atualização própria (o binário não chama `esp_ota_begin`/`Update`; o único `esp_ota` é o do "sair"). O Marauder v1.21.0 tinha a atualização pelo SD (`SDInterface::runUpdate`, menu "Update" e comando `update -s`), que gravaria no `app4`: o `patch_marauder.py` a desliga (aviso na tela, nada é gravado; teste em `tools/test_patch_marauder.py`). O Ghost já tem o OTA desligado. Se atualizar o Bruce para outra versão, conferir de novo. No aparelho: abrir o "Update" do Marauder e ver o aviso.
 - SD trocado com o aparelho ligado: conferir que o REC/HIST voltam a ler o cartão novo (`ensureSd` remonta) e o que acontece se o cartão sair no meio do REC.
 
@@ -67,5 +69,5 @@ Launcher, build `esp32-s3-devkitc-1` (2026-12-04, `espressif32@9.0.0`, core 4.0.
 
 - Repositório: `EduardoHyt/ESP32_S3_MultiBoot_Project` (privado). Autor dos commits: `EduardoHyt <duhayata@gmail.com>` (já configurado neste repo). O `gh` tem duas contas logadas; confira com `gh auth status` qual está ativa antes de criar PR ou fazer push.
 - O histórico foi reescrito (autor trocado) em 2026-12-02; a cópia original está em `../ESP32_S3_MultiBoot_Project_backup.git`.
-- Branch de trabalho atual: `feature/geomap-ruview` (PR #1 para `main`).
+- PRs #1 (`feature/geomap-ruview`) e #2 (`revisao/fix-wigle-colunas`) já foram mesclados na `main`. Crie uma branch nova para cada etapa.
 - Commits e push só quando o usuário pedir.

@@ -2,6 +2,8 @@
 
 Data: 2026-11-30
 
+> **Substituído em 2026-12-02 (commit `d0ebd0e`): a tela de senha.** O launcher não tem mais senha nem tela de bloqueio: liga direto no menu em qualquer reinício, e o diagnóstico (POST) roda ao tocar no título do menu. Onde este documento fala em "senha", "tela de bloqueio" ou "ligar pela chave → senha + diagnóstico", não vale mais. O "sair" também mudou: toque longo (~1 s) no canto inferior direito ou botão físico GPIO 4.
+
 ## Intenção
 O cyber-deck usa tela ILI9341 2.8" com touch **capacitivo FT6336**, mas o launcher lê touch pelo
 TFT_eSPI, que só suporta o resistivo XPT2046. O aparelho só tem chave liga/desliga, então a volta
