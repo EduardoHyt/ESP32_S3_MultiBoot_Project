@@ -12,6 +12,13 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 - `include/geo_log.h`: Gravação do trajeto (nome do arquivo, formato da linha, distância).
 - `include/history_logic.h`: Histórico (reconhece os arquivos, lê lat/lon, desenha na tela).
 - `include/rf_check.h`: Interpretação das leituras do CC1101 e do NRF24 no POST.
+- `include/joystick_logic.h`: Joystick 5D (debounce, foco nos alvos de cada tela, MID segurado).
+- `include/sd_info.h`: Linha do microSD no POST.
+- `include/line_reader.h`: Leitura do SD linha a linha, com a posição de cada linha.
+- `include/map_logic.h`: Mapa offline (projeção, quadrados, toque num ponto, seta e trajeto ao vivo).
+- `include/wigle_writer.h`: Gravação das redes vistas ao vivo no formato WiGLE.
+- `tools/mapa/`: Gerador do mapa offline da Grande SP (ver "Mapa offline").
+- `firmwares/`: Configuração e patches do Bruce, do Ghost e do Marauder para a placa.
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
 - `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.2 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
@@ -83,7 +90,7 @@ O script lê os endereços do `partitions.csv` (`app1` Bruce, `app2` Ghost, `app
 
 ## Mapa offline (Grande SP)
 
-O GeoMap vai desenhar as ruas por baixo dos pontos. O desenho do mapa no aparelho é a fase 2 do spec `docs/superpowers/specs/2026-12-04-mapa-offline-design.md`. O mapa é gerado uma vez no PC e copiado para o SD:
+O Histórico e o MAPA ao vivo desenham as ruas por baixo dos pontos (spec `docs/superpowers/specs/2026-12-04-mapa-offline-design.md`). O mapa é gerado uma vez no PC e copiado para o SD:
 
 1. **Baixe o recorte da Grande SP**:
    - Baixe o `pmtiles` oficial: https://github.com/protomaps/go-pmtiles/releases.

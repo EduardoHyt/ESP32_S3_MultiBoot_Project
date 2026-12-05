@@ -180,10 +180,20 @@ void idle(uint32_t ms, bool keepTaps) {
 }
 
 // Cursor do joystick fora do menu: contorno 3 px em volta do alvo (apaga com TFT_BLACK).
+bool focusGridBg = false;  // tela com a grade da Geo por baixo (o apagar redesenha a grade)
+
 void focusDrawCursor(uint16_t color) {
     if (focusInFrame || focusIdx < 0 || focusIdx >= focusN) return;
     const FocusRect& r = focusT[focusIdx];
     tft.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, color);
+    if (color == TFT_BLACK && focusGridBg) {  // sem pontinhos pretos na grade
+        GridSeg g[24];
+        int n = focus_grid_repair(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 32, g, 24);
+        for (int i = 0; i < n; i++) {
+            if (g[i].horiz) tft.drawFastHLine(g[i].x, g[i].y, g[i].len, 0x0200);
+            else tft.drawFastVLine(g[i].x, g[i].y, g[i].len, 0x0200);
+        }
+    }
 }
 
 // Chame depois de desenhar a tela. Outra lista: cursor no 1o alvo (se o joystick ja
@@ -200,6 +210,7 @@ void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame) {
     focusN = n;
     focusBack = backIdx;
     focusInFrame = inFrame;
+    focusGridBg = false;  // so a Geo liga (depois do focusSet)
     focusDrawCursor(TFT_YELLOW);
 }
 
@@ -611,6 +622,7 @@ void drawGeoButtons() {
     // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
     // ou o MID no "sair".
     focusSet(GEO_TARGETS, 5, geoRec ? -1 : 4, false);
+    focusGridBg = true;
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.

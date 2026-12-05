@@ -136,3 +136,26 @@ inline int focus_move(const FocusRect* t, int n, int cur, JoyEvent dir) {
     }
     return best;
 }
+
+// ---------- Cursor sobre a grade da Geo ----------
+// Apagar o contorno do cursor com preto tambem apaga os pixels da grade (linhas em x e y
+// multiplos de 'step') que ele cruza. Lista o que redesenhar, na ordem: topo, base,
+// esquerda, direita. Borda sobre uma linha da grade = a borda inteira; senao, so os pontos.
+struct GridSeg { int16_t x, y, len; bool horiz; };
+
+inline int focus_grid_repair(int16_t x, int16_t y, int16_t w, int16_t h, int16_t step, GridSeg* out, int max) {
+    int n = 0;
+    auto on = [step](int v) { return ((v % step) + step) % step == 0; };
+    auto first = [step](int v) { int r = ((v % step) + step) % step; return r ? v + step - r : v; };
+    const int16_t rows[2] = {y, (int16_t)(y + h - 1)};
+    for (int16_t row : rows) {
+        if (on(row)) { if (n < max) out[n++] = {x, row, w, true}; continue; }
+        for (int gx = first(x); gx < x + w && n < max; gx += step) out[n++] = {(int16_t)gx, row, 1, true};
+    }
+    const int16_t cols[2] = {x, (int16_t)(x + w - 1)};
+    for (int16_t col : cols) {
+        if (on(col)) { if (n < max) out[n++] = {col, y, h, false}; continue; }
+        for (int gy = first(y); gy < y + h && n < max; gy += step) out[n++] = {col, (int16_t)gy, 1, false};
+    }
+    return n;
+}

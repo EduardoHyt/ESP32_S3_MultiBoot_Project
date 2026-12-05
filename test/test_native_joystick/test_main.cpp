@@ -175,6 +175,30 @@ void test_hold_soltar_antes() {
     }
 }
 
+// Cursor apagado sobre a grade da Geo (passo 32): pontos da grade a redesenhar.
+void test_grid_repair_botao_rec() {
+    GridSeg g[8];
+    int n = focus_grid_repair(1, 215, 50, 24, 32, g, 8);  // contorno do cursor no REC
+    TEST_ASSERT_EQUAL(4, n);
+    TEST_ASSERT_EQUAL(32, g[0].x); TEST_ASSERT_EQUAL(215, g[0].y); TEST_ASSERT_EQUAL(1, g[0].len);
+    TEST_ASSERT_EQUAL(32, g[1].x); TEST_ASSERT_EQUAL(238, g[1].y);
+    TEST_ASSERT_EQUAL(1, g[2].x); TEST_ASSERT_EQUAL(224, g[2].y); TEST_ASSERT_FALSE(g[2].horiz);
+    TEST_ASSERT_EQUAL(50, g[3].x); TEST_ASSERT_EQUAL(224, g[3].y);
+}
+void test_grid_repair_borda_na_linha() {
+    GridSeg g[8];
+    int n = focus_grid_repair(32, 64, 10, 10, 32, g, 8);
+    TEST_ASSERT_EQUAL(4, n);
+    TEST_ASSERT_TRUE(g[0].horiz); TEST_ASSERT_EQUAL(10, g[0].len); TEST_ASSERT_EQUAL(64, g[0].y);  // topo inteiro
+    TEST_ASSERT_EQUAL(32, g[1].x); TEST_ASSERT_EQUAL(73, g[1].y); TEST_ASSERT_EQUAL(1, g[1].len);
+    TEST_ASSERT_FALSE(g[2].horiz); TEST_ASSERT_EQUAL(10, g[2].len); TEST_ASSERT_EQUAL(32, g[2].x); // esquerda inteira
+    TEST_ASSERT_EQUAL(41, g[3].x); TEST_ASSERT_EQUAL(64, g[3].y);
+}
+void test_grid_repair_limite() {
+    GridSeg g[2];
+    TEST_ASSERT_EQUAL(2, focus_grid_repair(1, 215, 50, 24, 32, g, 2));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -199,5 +223,8 @@ int main(int, char**) {
     RUN_TEST(test_enter_without_saved_index);
     RUN_TEST(test_hold_mid_uma_vez);
     RUN_TEST(test_hold_soltar_antes);
+    RUN_TEST(test_grid_repair_botao_rec);
+    RUN_TEST(test_grid_repair_borda_na_linha);
+    RUN_TEST(test_grid_repair_limite);
     return UNITY_END();
 }
