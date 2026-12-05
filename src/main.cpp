@@ -100,6 +100,7 @@ void launchPartition(const char* label);
 void runGeoRuViewApp();
 void runHistoryApp();
 void runRuViewApp();
+void runLiveMap();
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
 void drawGpsInfo();
 GpsState gpsCurrentState();
@@ -539,6 +540,7 @@ void launchPartition(const char* label) {
 const int16_t REC_BTN_X = 4;
 const int16_t HIST_BTN_X = 64;  // sem sobrepor a area de toque do REC
 const int16_t RV_BTN_X = 124;   // RADAR (RuView)
+const int16_t MAP_BTN_X = 184;  // MAPA (mapa ao vivo)
 
 // Gravacao do trajeto no SD
 File geoFile;
@@ -594,17 +596,19 @@ void drawGeoButtons() {
     else drawButton(REC_BTN_X, "REC", 0x07E0);
     drawButton(HIST_BTN_X, "HIST", TFT_CYAN);
     drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
+    drawButton(MAP_BTN_X, "MAPA", TFT_CYAN);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
     static const FocusRect GEO_TARGETS[] = {
         {REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
         {HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
         {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
         {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
     };
     // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
     // ou o MID no "sair".
-    focusSet(GEO_TARGETS, 4, geoRec ? -1 : 3, false);
+    focusSet(GEO_TARGETS, 5, geoRec ? -1 : 4, false);
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.
@@ -780,6 +784,11 @@ void runGeoRuViewApp() {
             } else if (rect_hit(x, y, RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 currentState = STATE_RUVIEW;   // o REC continua gravando (idle)
                 break;
+            } else if (rect_hit(x, y, MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                runLiveMap();  // o REC continua gravando
+                drawGeoScreen();
+                tapLatch = TapLatch();
+                lastGpsDraw = millis();
             }
         }
         idle(30);
@@ -1422,6 +1431,262 @@ void runMapView(const HistEntry& e) {
         delay(10);
     }
     mapFree();
+}
+
+// ---------- Mapa ao vivo (Geo > MAPA): segue o GPS, trajeto e redes antigas no raio ----------
+constexpr int LIVE_MAX_OLD = 50000;
+constexpr int LIVE_TRAIL_MAX = 5000;
+constexpr double LIVE_OLD_RADIUS_M = 3000.0;
+constexpr double LIVE_RELOAD_M = 1500.0;
+constexpr double LIVE_ARROW_KMH = 3.0;
+const int16_t LIVE_REC_X = 124, LIVE_CTR_X = 184;
+static const FocusRect LIVE_TARGETS[] = {
+    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+};
+
+MapPoint* liveOld = nullptr;   // redes antigas no raio (PSRAM)
+int liveOldN = 0;
+bool liveOldPartial = false;
+bool liveOldLoaded = false;
+int32_t liveLoadX = 0, liveLoadY = 0;  // centro da ultima carga (zoom 17)
+int32_t* liveTrailBuf = nullptr;
+MapTrail liveTrail;
+bool liveFollow = true;
+bool livePopOn = false;        // quadro de informacao aberto, no ponto (livePopX, livePopY)
+int32_t livePopX = 0, livePopY = 0;
+
+void liveExit() {
+    free(liveOld);
+    free(liveTrailBuf);
+    free(mapSx);
+    liveOld = nullptr;
+    liveTrailBuf = nullptr;
+    mapSx = mapSy = nullptr;
+    liveOldN = 0;
+    liveTrail = MapTrail();
+    livePopOn = false;
+}
+
+void liveProgress(int k, int total) {
+    tft.fillRect(60, 100, 200, 36, TFT_BLACK);
+    tft.drawRect(60, 100, 200, 36, 0x07E0);
+    tft.setTextSize(1);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(0x07E0);
+    char line[32];
+    snprintf(line, sizeof(line), "REDES ANTIGAS %d/%d", k, total);
+    tft.drawString(line, 160, 106);
+    if (total > 0) tft.fillRect(66, 122, 188 * k / total, 8, 0x07E0);
+}
+
+// Le os arquivos WiGLE do Historico e guarda as redes num quadrado de LIVE_OLD_RADIUS_M em
+// volta de (cx, cy). Falso = cancelado pelo "sair"/LFT/RST. So gpsPoll (o REC pausa).
+bool liveLoadOld(int32_t cx, int32_t cy, double lat) {
+    liveOldN = 0;
+    liveOldPartial = false;
+    livePopOn = false;
+    int32_t r = map_radius_px17(lat, LIVE_OLD_RADIUS_M);
+    int total = 0, k = 0;
+    for (int i = 0; i < histCount; i++) if (histList[i].kind == LogKind::Wigle) total++;
+    char buf[256];
+    for (int i = 0; i < histCount && !liveOldPartial; i++) {
+        if (histList[i].kind != LogKind::Wigle) continue;
+        liveProgress(k++, total);
+        File f = SD.open(histList[i].path);
+        if (!f) continue;
+        HistCols c = history_default_cols(LogKind::Wigle);
+        LineReader rd(f);
+        uint32_t lines = 0;
+        while (rd.next(buf, sizeof(buf))) {
+            if (histScanTick(++lines)) { f.close(); return false; }
+            if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &c); continue; }
+            double la, lo;
+            if (!history_point(c, buf, &la, &lo)) continue;
+            int32_t x, y;
+            map_px17(lo, la, &x, &y);
+            if (abs(x - cx) > r || abs(y - cy) > r) continue;
+            if (liveOldN >= LIVE_MAX_OLD) { liveOldPartial = true; break; }
+            MapPoint& p = liveOld[liveOldN++];
+            p.x17 = x;
+            p.y17 = y;
+            p.off = rd.lineStart;
+            p.file = (uint8_t)i;
+            int rs;
+            p.rssi = wigle_rssi(buf, history_col(c.rssi, history_extra(c, buf)), &rs) ? rs : 0;
+        }
+        f.close();
+    }
+    liveLoadX = cx;
+    liveLoadY = cy;
+    liveOldLoaded = true;
+    return true;
+}
+
+// Quadro de uma rede antiga: reabre o arquivo dela, le as colunas do cabecalho e a linha.
+void liveOldPopup(int i) {
+    livePopOn = false;
+    if (i < 0) return;
+    const MapPoint& p = liveOld[i];
+    File f = SD.open(histList[p.file].path);
+    if (!f) return;
+    HistCols c = history_default_cols(LogKind::Wigle);
+    {
+        LineReader rd(f);
+        char buf[160];
+        for (int k = 0; k < 4 && rd.next(buf, sizeof(buf)); k++)
+            if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &c); break; }
+    }
+    if (mapReadPopup(f, p.off, LogKind::Wigle, c)) {
+        livePopOn = true;
+        livePopX = p.x17;
+        livePopY = p.y17;
+    }
+    f.close();
+}
+
+// Ponto tocado em (x, y): redes antigas. Sem ponto: fecha o quadro.
+void livePick(int16_t x, int16_t y, int16_t radius) {
+    liveOldPopup(mapPick(liveOld, liveOldN, x, y, radius));
+}
+
+void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
+    mapDrawTiles();
+    int16_t sx, sy, px = 0, py = 0;
+    bool havePrev = false;
+    for (int i = 0; i < liveTrail.n; i++) {  // trajeto do REC
+        int32_t x, y;
+        liveTrail.get(i, &x, &y);
+        bool vis = map_to_screen(mapView, x, y, 320, 240, &sx, &sy);
+        if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0xF800);
+        havePrev = vis;
+        px = sx;
+        py = sy;
+    }
+    mapDrawNets(liveOld, liveOldN);
+    if (fix && map_to_screen(mapView, gx, gy, 320, 240, &sx, &sy)) {  // posicao
+        if (gps.speed.isValid() && gps.speed.kmph() > LIVE_ARROW_KMH) {
+            int16_t xs[3], ys[3];
+            map_arrow(sx, sy, gps.course.deg(), 10, xs, ys);
+            menuFb.fillTriangle(xs[0], ys[0], xs[1], ys[1], xs[2], ys[2], TFT_YELLOW);
+            menuFb.drawTriangle(xs[0], ys[0], xs[1], ys[1], xs[2], ys[2], TFT_BLACK);
+        } else {
+            menuFb.fillCircle(sx, sy, 4, TFT_YELLOW);
+            menuFb.drawCircle(sx, sy, 5, TFT_BLACK);
+        }
+    }
+    if (livePopOn && map_to_screen(mapView, livePopX, livePopY, 320, 240, &sx, &sy)) mapDrawPopupAt(sx, sy);
+    if (cursor) mapDrawCross();
+    char line[64];
+    snprintf(line, sizeof(line), "AO VIVO  Z%u  %d REDES%s%s", (unsigned)mapView.z, liveOldN,
+             fix ? "" : "  SEM FIX", liveOldPartial ? " PARCIAL" : "");
+    mapDrawTop(line);
+    if (geoErr) snprintf(line, sizeof(line), "REC: %s", geoErr);
+    else if (gps.location.isValid()) snprintf(line, sizeof(line), "%.5f %.5f", gps.location.lat(), gps.location.lng());
+    else snprintf(line, sizeof(line), "--");
+    mapDrawFoot(line, true);
+    mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
+    mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
+    if (geoRec) mapButton(LIVE_REC_X, "PARAR", TFT_RED);
+    else mapButton(LIVE_REC_X, "REC", 0x07E0);
+    mapButton(LIVE_CTR_X, "CENTRO", liveFollow ? 0x0200 : TFT_CYAN);
+    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    menuFb.pushSprite(0, 0);
+}
+
+// Geo > MAPA. Abre no zoom 16 seguindo o GPS. Arrastar solta o "seguir"; CENTRO volta.
+// Entrada como na analise (mapInput). Sai sempre por liveExit().
+void runLiveMap() {
+    if (menuFbReady) {
+        liveOld = (MapPoint*)ps_malloc(LIVE_MAX_OLD * sizeof(MapPoint));
+        liveTrailBuf = (int32_t*)ps_malloc(2 * LIVE_TRAIL_MAX * sizeof(int32_t));
+        mapSx = (int16_t*)ps_malloc(2 * LIVE_MAX_OLD * sizeof(int16_t));
+        mapSy = mapSx ? mapSx + LIVE_MAX_OLD : nullptr;
+    }
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(MC_DATUM);
+    if (!liveOld || !liveTrailBuf || !mapSx) {
+        liveExit();
+        tft.setTextColor(TFT_RED);
+        tft.drawString("SEM MEMORIA PARA O MAPA", 160, 120);
+        waitExitTap();
+        return;
+    }
+    tft.setTextColor(0x07E0);
+    tft.drawString("PROCURANDO VARREDURAS NO SD...", 160, 120);
+    scanHistory();
+    liveTrail.xy = liveTrailBuf;
+    liveTrail.cap = LIVE_TRAIL_MAX;
+    liveOldLoaded = false;
+    liveFollow = true;
+    livePopOn = false;
+    mapView.z = 16;
+    if (gps.location.isValid()) map_px17(gps.location.lng(), gps.location.lat(), &mapView.cx17, &mapView.cy17);
+    else map_px17(-46.6333, -23.5505, &mapView.cx17, &mapView.cy17);  // centro de SP
+
+    MapIn in;
+    focusSet(LIVE_TARGETS, 5, 4, false);
+    mapInputStart();
+    bool dirty = true, lastFix = false;
+    uint32_t lastDraw = 0, lastSec = 0;
+    int32_t gx = 0, gy = 0, lastSx = INT32_MIN, lastSy = INT32_MIN;
+    while (true) {
+        gpsPoll();
+        geoRecTick();
+        bool fix = gpsCurrentState() == GpsState::Fix;
+        if (fix != lastFix) { lastFix = fix; dirty = true; }
+        if (fix) {
+            map_px17(gps.location.lng(), gps.location.lat(), &gx, &gy);
+            int32_t rl = map_radius_px17(gps.location.lat(), LIVE_RELOAD_M);
+            if (!liveOldLoaded || abs(gx - liveLoadX) > rl || abs(gy - liveLoadY) > rl) {
+                if (!liveLoadOld(gx, gy, gps.location.lat())) break;  // cancelado
+                dirty = true;
+            }
+            if (millis() - lastSec >= 1000) {
+                lastSec = millis();
+                if (geoRec) liveTrail.push(gx, gy);
+                if (liveFollow) { mapView.cx17 = gx; mapView.cy17 = gy; }
+                int s = 17 - mapView.z;
+                if ((gx >> s) != lastSx || (gy >> s) != lastSy) { lastSx = gx >> s; lastSy = gy >> s; dirty = true; }
+            }
+        }
+
+        uint16_t x, y;
+        MapEv ev = mapInput(in, &x, &y);
+        if (ev == MapEv::Quit) break;
+        if (ev == MapEv::Tap) {
+            if (exit_hit(x, y)) break;
+            if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
+            else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
+            else if (rect_hit(x, y, LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (geoRec) geoRecStop();
+                else geoRecStart();
+            } else if (rect_hit(x, y, LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                liveFollow = true;
+                if (fix) { mapView.cx17 = gx; mapView.cy17 = gy; }
+            } else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) {
+                livePick(x, y, MAP_TAP_RADIUS);
+            }
+        } else if (ev == MapEv::Center) {
+            livePick(160, 120, 20);
+        } else if (ev == MapEv::Pan) {
+            liveFollow = false;
+            livePopOn = false;
+        }
+        if (ev != MapEv::None) dirty = true;
+        if (dirty && (!in.drag.dragging || millis() - lastDraw >= 80)) {
+            liveDrawFrame(joyUsed && !in.buttons, fix, gx, gy);
+            if (in.buttons) focusDrawCursor(TFT_YELLOW);
+            lastDraw = millis();
+            dirty = false;
+        }
+        delay(10);
+    }
+    liveExit();
 }
 
 void runHistoryApp() {
