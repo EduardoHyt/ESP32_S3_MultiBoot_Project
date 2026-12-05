@@ -20,6 +20,8 @@
 #include "sd_info.h"
 #include "line_reader.h"
 #include "map_logic.h"
+#include "wigle_writer.h"
+#include <WiFi.h>
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -1459,7 +1461,111 @@ bool liveFollow = true;
 bool livePopOn = false;        // quadro de informacao aberto, no ponto (livePopX, livePopY)
 int32_t livePopX = 0, livePopY = 0;
 
+// Wi-Fi ao vivo: so liga nesta tela. Varredura assincrona a cada LIVE_SCAN_MS.
+constexpr int LIVE_MAX_NETS = 2000;
+constexpr uint32_t LIVE_SCAN_MS = 5000;
+LiveNet* liveNets = nullptr;   // redes vistas agora (PSRAM)
+int liveNetsN = 0;
+bool liveNetsFull = false;
+bool liveScanning = false;
+uint32_t liveScanAt = 0;
+File wigFile;                  // /geo/wifi_*.csv, so com o REC ligado
+bool wigOpen = false;
+uint32_t wigFlushMs = 0;
+const char* wigErr = nullptr;
+
+void liveWifiStop() {
+    WiFi.scanDelete();
+    WiFi.mode(WIFI_OFF);
+    liveScanning = false;
+}
+
+void wigClose() {
+    if (wigOpen) {
+        wigFile.flush();
+        wigFile.close();
+    }
+    wigOpen = false;
+}
+
+bool wigOpenFile() {
+    if (!SD.exists(GEO_LOG_DIR)) SD.mkdir(GEO_LOG_DIR);
+    char p[48];
+    wigle_filename(p, sizeof(p), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                   gps.time.minute(), gps.time.second());
+    for (int k = 1; SD.exists(p) && k < 100; k++) {  // mesmo segundo: _1, _2...
+        wigle_filename(p, sizeof(p), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                       gps.time.minute(), gps.time.second());
+        size_t l = strlen(p) - 4;
+        snprintf(p + l, sizeof(p) - l, "_%d.csv", k);
+    }
+    wigFile = SD.open(p, FILE_WRITE);
+    if (!wigFile) return false;
+    wigFile.println(WIGLE_PRE_HEADER);
+    wigFile.println(WIGLE_COL_HEADER);
+    wigOpen = true;
+    wigFlushMs = millis();
+    return true;
+}
+
+// Dispara/colhe a varredura. Com fix, guarda as redes na posicao atual e, com o REC, grava
+// cada uma no WiGLE. true = chegou uma varredura (redesenhar).
+bool liveWifiTick(bool fix, int32_t gx, int32_t gy) {
+    if (wigOpen && !geoRec) wigClose();  // REC parou
+    if (!liveScanning) {
+        if (millis() - liveScanAt >= LIVE_SCAN_MS) {
+            WiFi.scanNetworks(true, true);  // assincrona, com as ocultas; ativa (como os apps WiGLE)
+            liveScanning = true;
+            liveScanAt = millis();
+        }
+        return false;
+    }
+    int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return false;
+    liveScanning = false;
+    if (n <= 0) { WiFi.scanDelete(); return false; }
+    bool dateOk = gps.date.isValid() && gps.date.year() >= 2020;
+    bool log = fix && dateOk && geoRec && !wigErr;
+    if (log && !wigOpen && !wigOpenFile()) { wigErr = "ERRO WIFI LOG"; log = false; }
+    char t[24], line[192];
+    if (log) wigle_time(t, sizeof(t), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                        gps.time.minute(), gps.time.second());
+    for (int i = 0; fix && i < n; i++) {
+        const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(i);
+        if (!ap) continue;
+        const char* ssid = (const char*)ap->ssid;
+        if (live_upsert(liveNets, &liveNetsN, LIVE_MAX_NETS, ap->bssid, ssid, ap->rssi, ap->primary,
+                        (uint8_t)ap->authmode, gx, gy) < 0)
+            liveNetsFull = true;
+        if (log) {
+            wigle_line(line, sizeof(line), ap->bssid, ssid, (uint8_t)ap->authmode, t, ap->primary, ap->rssi,
+                       gps.location.lat(), gps.location.lng(), gps.altitude.meters(), gps.hdop.hdop() * 5.0);
+            if (wigFile.println(line) == 0) { wigErr = "ERRO WIFI LOG"; wigClose(); log = false; }
+        }
+    }
+    if (wigOpen && millis() - wigFlushMs >= GEO_LOG_FLUSH_MS) {
+        wigFile.flush();
+        wigFlushMs = millis();
+    }
+    WiFi.scanDelete();
+    return fix;
+}
+
+// Rede ao vivo mais proxima de (x, y); -1 se nenhuma. Usa mapSx/mapSy.
+int liveNetPick(int16_t x, int16_t y, int16_t radius) {
+    for (int i = 0; i < liveNetsN; i++)
+        if (!map_to_screen(mapView, liveNets[i].x17, liveNets[i].y17, 320, 240, &mapSx[i], &mapSy[i]))
+            mapSx[i] = mapSy[i] = -20000;
+    return map_nearest(mapSx, mapSy, liveNetsN, x, y, radius);
+}
+
 void liveExit() {
+    liveWifiStop();
+    wigClose();
+    free(liveNets);
+    liveNets = nullptr;
+    liveNetsN = 0;
+    liveNetsFull = false;
     free(liveOld);
     free(liveTrailBuf);
     free(mapSx);
@@ -1548,8 +1654,21 @@ void liveOldPopup(int i) {
     f.close();
 }
 
-// Ponto tocado em (x, y): redes antigas. Sem ponto: fecha o quadro.
+// Ponto tocado em (x, y): primeiro as redes ao vivo (da memoria), depois as antigas
+// (do arquivo). Sem ponto: fecha o quadro.
 void livePick(int16_t x, int16_t y, int16_t radius) {
+    int i = liveNetPick(x, y, radius);
+    if (i >= 0) {
+        const LiveNet& r = liveNets[i];
+        snprintf(mapPop[0], sizeof(mapPop[0]), "%s", r.ssid[0] ? r.ssid : "(oculta)");
+        snprintf(mapPop[1], sizeof(mapPop[1]), "%d dBm  CH %u  AO VIVO", r.rssi, (unsigned)r.ch);
+        snprintf(mapPop[2], sizeof(mapPop[2]), "%02X:%02X:%02X:%02X:%02X:%02X", r.mac[0], r.mac[1], r.mac[2],
+                 r.mac[3], r.mac[4], r.mac[5]);
+        livePopOn = true;
+        livePopX = r.x17;
+        livePopY = r.y17;
+        return;
+    }
     liveOldPopup(mapPick(liveOld, liveOldN, x, y, radius));
 }
 
@@ -1567,6 +1686,11 @@ void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
         py = sy;
     }
     mapDrawNets(liveOld, liveOldN);
+    for (int i = 0; i < liveNetsN; i++)  // ao vivo: contorno branco por cima das antigas
+        if (map_to_screen(mapView, liveNets[i].x17, liveNets[i].y17, 320, 240, &sx, &sy)) {
+            menuFb.fillRect(sx - 2, sy - 2, 5, 5, rssi_color(liveNets[i].rssi));
+            menuFb.drawRect(sx - 2, sy - 2, 5, 5, TFT_WHITE);
+        }
     if (fix && map_to_screen(mapView, gx, gy, 320, 240, &sx, &sy)) {  // posicao
         if (gps.speed.isValid() && gps.speed.kmph() > LIVE_ARROW_KMH) {
             int16_t xs[3], ys[3];
@@ -1581,10 +1705,11 @@ void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
     if (livePopOn && map_to_screen(mapView, livePopX, livePopY, 320, 240, &sx, &sy)) mapDrawPopupAt(sx, sy);
     if (cursor) mapDrawCross();
     char line[64];
-    snprintf(line, sizeof(line), "AO VIVO  Z%u  %d REDES%s%s", (unsigned)mapView.z, liveOldN,
-             fix ? "" : "  SEM FIX", liveOldPartial ? " PARCIAL" : "");
+    snprintf(line, sizeof(line), "AO VIVO Z%u %d+%d REDES%s%s", (unsigned)mapView.z, liveOldN, liveNetsN,
+             fix ? "" : " SEM FIX", liveOldPartial || liveNetsFull ? " PARCIAL" : "");
     mapDrawTop(line);
     if (geoErr) snprintf(line, sizeof(line), "REC: %s", geoErr);
+    else if (wigErr) snprintf(line, sizeof(line), "%s", wigErr);
     else if (gps.location.isValid()) snprintf(line, sizeof(line), "%.5f %.5f", gps.location.lat(), gps.location.lng());
     else snprintf(line, sizeof(line), "--");
     mapDrawFoot(line, true);
@@ -1605,11 +1730,12 @@ void runLiveMap() {
         liveTrailBuf = (int32_t*)ps_malloc(2 * LIVE_TRAIL_MAX * sizeof(int32_t));
         mapSx = (int16_t*)ps_malloc(2 * LIVE_MAX_OLD * sizeof(int16_t));
         mapSy = mapSx ? mapSx + LIVE_MAX_OLD : nullptr;
+        liveNets = (LiveNet*)ps_malloc(LIVE_MAX_NETS * sizeof(LiveNet));
     }
     tft.fillScreen(TFT_BLACK);
     tft.setTextSize(1);
     tft.setTextDatum(MC_DATUM);
-    if (!liveOld || !liveTrailBuf || !mapSx) {
+    if (!liveOld || !liveTrailBuf || !mapSx || !liveNets) {
         liveExit();
         tft.setTextColor(TFT_RED);
         tft.drawString("SEM MEMORIA PARA O MAPA", 160, 120);
@@ -1627,6 +1753,13 @@ void runLiveMap() {
     mapView.z = 16;
     if (gps.location.isValid()) map_px17(gps.location.lng(), gps.location.lat(), &mapView.cx17, &mapView.cy17);
     else map_px17(-46.6333, -23.5505, &mapView.cx17, &mapView.cy17);  // centro de SP
+
+    liveNetsN = 0;
+    liveNetsFull = false;
+    wigErr = nullptr;
+    WiFi.mode(WIFI_STA);  // so escuta/varre: nao conecta a nada
+    WiFi.disconnect();
+    liveScanAt = millis() - LIVE_SCAN_MS;  // 1a varredura ja
 
     MapIn in;
     focusSet(LIVE_TARGETS, 5, 4, false);
@@ -1648,12 +1781,15 @@ void runLiveMap() {
             }
             if (millis() - lastSec >= 1000) {
                 lastSec = millis();
+                if (wigErr) dirty = true;
                 if (geoRec) liveTrail.push(gx, gy);
                 if (liveFollow) { mapView.cx17 = gx; mapView.cy17 = gy; }
                 int s = 17 - mapView.z;
                 if ((gx >> s) != lastSx || (gy >> s) != lastSy) { lastSx = gx >> s; lastSy = gy >> s; dirty = true; }
             }
         }
+
+        if (liveWifiTick(fix, gx, gy)) dirty = true;
 
         uint16_t x, y;
         MapEv ev = mapInput(in, &x, &y);

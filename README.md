@@ -57,6 +57,14 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 - Na tela Geo, **REC** (canto inferior esquerdo) liga/desliga a gravação. Só grava com fix: um ponto por segundo em `/geo/AAAAMMDD_HHMMSS.csv` (hora UTC), colunas `utc,lat,lon,alt_m,sats,hdop`. O arquivo é salvo no cartão a cada 5 s, então desligar pela chave perde no máximo os últimos segundos. A gravação **continua no HIST e no RADAR** (um "REC" vermelho aparece no título); só o "sair" da tela Geo para o menu encerra o arquivo. Enquanto o detalhe do histórico lê um arquivo grande, a gravação pausa por alguns segundos.
 - **HIST** abre a lista de varreduras do cartão: trajetos do launcher `[GEO]` e wardriving no formato WiGLE `[WIG]` (Marauder/Bruce). Procura `.csv`/`.log` na raiz e nas pastas de 1º nível e reconhece pelo conteúdo, então não importa a pasta onde cada firmware grava.
 - Tocar num item mostra pontos/redes, início e fim, distância (trajeto) e o desenho dos pontos. "sair" volta.
+- **MAPA** (mapa ao vivo) mostra o mapa da Grande SP seguindo o GPS, com:
+  - a seta de rumo;
+  - o trajeto do REC;
+  - as redes dos arquivos WiGLE num raio de 3 km;
+  - as redes que o Wi-Fi do launcher capta agora, com contorno branco.
+  - **CENTRO** volta a seguir a posição depois de arrastar o mapa.
+  - Com o REC ligado, as redes captadas são gravadas em `/geo/wifi_AAAAMMDD_HHMMSS.csv` (WiGLE 1.4), que abre no HIST e pode ser enviado ao wigle.net.
+  - O Wi-Fi só fica ligado nesta tela. A varredura é ativa: o aparelho envia "probe requests".
 - **RADAR** (RuView) lista as 8 redes mais fortes vistas no fim de um arquivo WiGLE, com SSID, MAC, RSSI, distância estimada (10^((-59 - RSSI)/20) m, grosseira) e uma barra de proximidade. **TROCA** passa para o próximo arquivo WiGLE. Lê as pastas dos firmwares como o HIST, sem mudar o Marauder nem o Bruce.
 - **Cartão microSD:** use **FAT32**. Cartões de 64 GB (SDXC) vêm em exFAT, que o launcher não lê; no Windows use o GUIFormat (o formatador normal não faz FAT32 acima de 32 GB) ou `mkfs.vfat -F 32` no Linux.
 - Os arquivos também abrem no PC (Excel) e os de wardriving podem ser enviados ao wigle.net.
