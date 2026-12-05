@@ -1055,7 +1055,7 @@ void showHistoryDetail(const HistEntry& e) {
 // Os pontos ficam numa lista na PSRAM (alocada ao abrir, liberada ao sair), em pixels do
 // zoom 17 com a posicao da linha no arquivo. Cada quadro e montado no menuFb e enviado.
 
-struct MapPoint { int32_t x17, y17; uint32_t off; int8_t rssi; uint8_t pad[3]; };  // 16 bytes
+struct MapPoint { int32_t x17, y17; uint32_t off; int8_t rssi; uint8_t file; uint8_t pad[2]; };  // 16 B; file = indice em histList (ao vivo)
 MapPoint* mapPts = nullptr;
 int mapN = 0;
 bool mapPartial = false;
@@ -1071,7 +1071,7 @@ char mapPop[3][40];
 // Os .565 sao big-endian, a mesma ordem do sprite de 16 bpp: copia direta. Se as cores
 // sairem trocadas no aparelho, troque para true.
 constexpr bool MAP_BYTES_SWAP = false;
-const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 52;
+const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 64;  // 60 px: areas de toque sem sobrepor
 const int16_t MAP_TOP_H = 14, MAP_FOOT_Y = 200;
 static const FocusRect MAP_BTN_TARGETS[] = {
     {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
@@ -1174,81 +1174,106 @@ void mapButton(int16_t x, const char* label, uint16_t color) {
     menuFb.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
 }
 
-// Monta o quadro: quadrados, pontos, mira (cursor), barras e botoes; envia para a tela.
-void mapDrawFrame(const HistEntry& e, bool cursor) {
-    mapDrawTiles();
-    bool geo = mapKind == LogKind::GeoTrack;
-    bool havePrev = false;
-    int16_t px = 0, py = 0;
-    for (int i = 0; i < mapN; i++) {
-        int16_t sx, sy;
-        bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
-        if (geo) {
-            if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0x07E0);
-            havePrev = vis;
-            px = sx;
-            py = sy;
-        } else if (vis) {
-            menuFb.fillRect(sx - 1, sy - 1, 3, 3, mapPts[i].rssi ? rssi_color(mapPts[i].rssi) : TFT_CYAN);
-        }
-    }
+// Redes (quadrados 3x3 na cor do RSSI; sem RSSI, ciano).
+void mapDrawNets(const MapPoint* p, int n) {
     int16_t sx, sy;
-    if (geo && mapN > 0) {
-        if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
-        if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy))
-            menuFb.fillCircle(sx, sy, 3, TFT_RED);
-    }
+    for (int i = 0; i < n; i++)
+        if (map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &sx, &sy))
+            menuFb.fillRect(sx - 1, sy - 1, 3, 3, p[i].rssi ? rssi_color(p[i].rssi) : TFT_CYAN);
+}
+
+// Quadro de informacao (mapPop[0..2]) ao lado do ponto (sx, sy), dentro da area do mapa.
+void mapDrawPopupAt(int16_t sx, int16_t sy) {
     menuFb.setTextSize(1);
-    if (mapPopup >= 0 && map_to_screen(mapView, mapPts[mapPopup].x17, mapPts[mapPopup].y17, 320, 240, &sx, &sy)) {
-        menuFb.drawCircle(sx, sy, 5, TFT_CYAN);
-        int nl = mapPop[2][0] ? 3 : 2;
-        int16_t w = 0;
-        for (int k = 0; k < nl; k++) { int16_t tw = strlen(mapPop[k]) * 6; if (tw > w) w = tw; }
-        w += 8;
-        int16_t h = nl * 10 + 6;
-        int16_t bx = sx + 9 + w <= 318 ? sx + 9 : sx - 9 - w;
-        if (bx < 2) bx = 2;
-        int16_t by = sy - h / 2;
-        if (by < MAP_TOP_H + 2) by = MAP_TOP_H + 2;
-        if (by > MAP_FOOT_Y - h - 2) by = MAP_FOOT_Y - h - 2;
-        menuFb.fillRect(bx, by, w, h, TFT_BLACK);
-        menuFb.drawRect(bx, by, w, h, TFT_CYAN);
-        menuFb.setTextDatum(TL_DATUM);
-        for (int k = 0; k < nl; k++) {
-            menuFb.setTextColor(k == 0 ? TFT_WHITE : TFT_CYAN);
-            menuFb.drawString(mapPop[k], bx + 4, by + 4 + k * 10);
-        }
+    menuFb.drawCircle(sx, sy, 5, TFT_CYAN);
+    int nl = mapPop[2][0] ? 3 : 2;
+    int16_t w = 0;
+    for (int k = 0; k < nl; k++) { int16_t tw = strlen(mapPop[k]) * 6; if (tw > w) w = tw; }
+    w += 8;
+    int16_t h = nl * 10 + 6;
+    int16_t bx = sx + 9 + w <= 318 ? sx + 9 : sx - 9 - w;
+    if (bx < 2) bx = 2;
+    int16_t by = sy - h / 2;
+    if (by < MAP_TOP_H + 2) by = MAP_TOP_H + 2;
+    if (by > MAP_FOOT_Y - h - 2) by = MAP_FOOT_Y - h - 2;
+    menuFb.fillRect(bx, by, w, h, TFT_BLACK);
+    menuFb.drawRect(bx, by, w, h, TFT_CYAN);
+    menuFb.setTextDatum(TL_DATUM);
+    for (int k = 0; k < nl; k++) {
+        menuFb.setTextColor(k == 0 ? TFT_WHITE : TFT_CYAN);
+        menuFb.drawString(mapPop[k], bx + 4, by + 4 + k * 10);
     }
-    if (mapN == 0) {
-        menuFb.setTextDatum(MC_DATUM);
-        menuFb.setTextColor(TFT_YELLOW, TFT_BLACK);
-        menuFb.drawString("SEM PONTOS COM POSICAO", 160, 110);
-    }
-    if (cursor) {
-        menuFb.drawFastHLine(157, 120, 7, TFT_YELLOW);
-        menuFb.drawFastVLine(160, 117, 7, TFT_YELLOW);
-    }
-    // Barra superior
+}
+
+void mapDrawCross() {
+    menuFb.drawFastHLine(157, 120, 7, TFT_YELLOW);
+    menuFb.drawFastVLine(160, 117, 7, TFT_YELLOW);
+}
+
+// Barra superior com o titulo e o badge do REC.
+void mapDrawTop(const char* title) {
+    menuFb.setTextSize(1);
     menuFb.fillRect(0, 0, 320, MAP_TOP_H, TFT_BLACK);
-    const char* name = strrchr(e.path, '/');
-    name = name ? name + 1 : e.path;
-    char line[64];
-    snprintf(line, sizeof(line), "MAPA // %.16s  %d PTS  Z%u%s", name, mapN, (unsigned)mapView.z,
-             mapPartial ? " PARCIAL" : "");
     menuFb.setTextDatum(TL_DATUM);
     menuFb.setTextColor(0x07E0);
-    menuFb.drawString(line, 4, 3);
+    menuFb.drawString(title, 4, 3);
     if (geoRec) {
         menuFb.fillCircle(287, 6, 3, TFT_RED);
         menuFb.setTextColor(TFT_RED);
         menuFb.drawString("REC", 294, 3);
     }
-    // Rodape: resumo, credito do mapa e botoes
+}
+
+// Faixa do rodape: resumo a esquerda e o credito do mapa a direita (os botoes vem depois).
+void mapDrawFoot(const char* sum, bool credit) {
+    menuFb.setTextSize(1);
     menuFb.fillRect(0, MAP_FOOT_Y, 320, 240 - MAP_FOOT_Y, TFT_BLACK);
+    menuFb.setTextDatum(TL_DATUM);
     menuFb.setTextColor(0x03E0);
-    menuFb.drawString(mapSum, 4, 204);
-    menuFb.setTextDatum(TR_DATUM);
-    menuFb.drawString("(c) OpenStreetMap", 316, 206);
+    menuFb.drawString(sum, 4, 204);
+    if (credit) {
+        menuFb.setTextDatum(TR_DATUM);
+        menuFb.drawString("(c) OpenStreetMap", 316, 206);
+    }
+}
+
+// Monta o quadro da analise: quadrados, pontos, mira (cursor), barras e botoes; envia.
+void mapDrawFrame(const HistEntry& e, bool cursor) {
+    mapDrawTiles();
+    int16_t sx, sy;
+    if (mapKind == LogKind::GeoTrack) {
+        bool havePrev = false;
+        int16_t px = 0, py = 0;
+        for (int i = 0; i < mapN; i++) {
+            bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
+            if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0x07E0);
+            havePrev = vis;
+            px = sx;
+            py = sy;
+        }
+        if (mapN > 0) {
+            if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
+            if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy))
+                menuFb.fillCircle(sx, sy, 3, TFT_RED);
+        }
+    } else {
+        mapDrawNets(mapPts, mapN);
+    }
+    if (mapPopup >= 0 && map_to_screen(mapView, mapPts[mapPopup].x17, mapPts[mapPopup].y17, 320, 240, &sx, &sy))
+        mapDrawPopupAt(sx, sy);
+    if (mapN == 0) {
+        menuFb.setTextDatum(MC_DATUM);
+        menuFb.setTextColor(TFT_YELLOW, TFT_BLACK);
+        menuFb.drawString("SEM PONTOS COM POSICAO", 160, 110);
+    }
+    if (cursor) mapDrawCross();
+    const char* name = strrchr(e.path, '/');
+    name = name ? name + 1 : e.path;
+    char line[64];
+    snprintf(line, sizeof(line), "MAPA // %.16s  %d PTS  Z%u%s", name, mapN, (unsigned)mapView.z,
+             mapPartial ? " PARCIAL" : "");
+    mapDrawTop(line);
+    mapDrawFoot(mapSum, true);
     mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
     mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
     mapButton(EXIT_BTN_X, "sair", 0x07E0);
@@ -1264,43 +1289,87 @@ void mapFree() {
     mapN = 0;
 }
 
-// Ponto mais proximo de (tx, ty) na vista atual, dentro do raio; -1 se nenhum.
-int mapPick(int16_t tx, int16_t ty, int16_t radius) {
-    for (int i = 0; i < mapN; i++)
-        if (!map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &mapSx[i], &mapSy[i]))
+// Ponto de p[0..n) mais proximo de (tx, ty) na vista atual, dentro do raio; -1 se nenhum.
+// Usa mapSx/mapSy (pelo menos n posicoes).
+int mapPick(const MapPoint* p, int n, int16_t tx, int16_t ty, int16_t radius) {
+    for (int i = 0; i < n; i++)
+        if (!map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &mapSx[i], &mapSy[i]))
             mapSx[i] = mapSy[i] = -20000;  // fora da vista: longe de qualquer toque
-    return map_nearest(mapSx, mapSy, mapN, tx, ty, radius);
+    return map_nearest(mapSx, mapSy, n, tx, ty, radius);
 }
 
-// Le so a linha do ponto i (seek) e monta o texto do quadro. -1 fecha o quadro.
-void mapOpenPopup(int i) {
-    mapPopup = -1;
-    if (i < 0 || !mapFile) return;
-    mapFile.seek(mapPts[i].off);
-    LineReader r(mapFile, mapPts[i].off);
+// Le so a linha em 'off' de f e monta mapPop. Falso se a linha nao confere.
+bool mapReadPopup(File& f, uint32_t off, LogKind kind, const HistCols& cols) {
+    if (!f || !f.seek(off)) return false;
+    LineReader r(f, off);
     char buf[256];
-    if (!r.next(buf, sizeof(buf))) return;
+    if (!r.next(buf, sizeof(buf))) return false;
     mapPop[2][0] = '\0';
-    bool ok = mapKind == LogKind::GeoTrack
-                  ? map_popup_geo(buf, mapPop[0], mapPop[1], sizeof(mapPop[0]))
-                  : map_popup_wigle(mapCols, buf, mapPop[0], mapPop[1], mapPop[2], sizeof(mapPop[0]));
-    if (ok) mapPopup = i;
+    return kind == LogKind::GeoTrack ? map_popup_geo(buf, mapPop[0], mapPop[1], sizeof(mapPop[0]))
+                                     : map_popup_wigle(cols, buf, mapPop[0], mapPop[1], mapPop[2], sizeof(mapPop[0]));
 }
 
-// Toque (do dedo ou do MID no modo botoes) num ponto da tela. true = sair.
+// Quadro do ponto i da analise. -1 fecha o quadro.
+void mapOpenPopup(int i) {
+    mapPopup = (i >= 0 && mapReadPopup(mapFile, mapPts[i].off, mapKind, mapCols)) ? i : -1;
+}
+
+// ---- Entrada do mapa (analise e ao vivo): dedo e joystick ----
+// Dedo: arrastar move o mapa; toque vira Tap. Joystick: setas movem 1/4 da tela; MID (ao
+// soltar) = Center; MID segurado alterna mapa <-> botoes (nos botoes o joystick funciona como
+// nas outras telas e o MID vira Tap pelo latch); RST = Quit.
+struct MapIn { DragState drag; bool buttons = false; bool midPending = false; };
+enum class MapEv : uint8_t { None, Redraw, Pan, Tap, Center, Quit };
+
+// Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch.
+void mapInputStart() {
+    uint16_t x, y;
+    while (ft6336_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
+    tapLatch = TapLatch();
+}
+
+MapEv mapInput(MapIn& in, uint16_t* tx, uint16_t* ty) {
+    uint16_t x, y;
+    TouchSample ts = ft6336_sample(&x, &y);
+    if (ts != TouchSample::Error) {
+        DragOut o = drag_update(in.drag, ts == TouchSample::Down, x, y);
+        if (o.ev == DragEv::Move) { map_pan(mapView, o.dx, o.dy); return MapEv::Pan; }
+        if (o.ev == DragEv::Tap) { *tx = o.x; *ty = o.y; return MapEv::Tap; }
+    }
+    if (latch_take(tapLatch, tx, ty)) return MapEv::Tap;  // MID no modo botoes
+
+    JoyEvent je = joyPoll();
+    if (je == JoyEvent::Select) { in.midPending = true; je = JoyEvent::None; }
+    if (joy_hold(joyState, JOY_MID, millis(), MAP_HOLD_MS)) {
+        in.midPending = false;
+        in.buttons = !in.buttons;
+        joyUsed = true;
+        if (in.buttons && focusIdx < 0) focusIdx = 0;
+        return MapEv::Redraw;
+    }
+    if (in.midPending && joyState.stable != JOY_MID) { in.midPending = false; je = JoyEvent::Select; }
+    if (je == JoyEvent::None) return MapEv::None;
+    if (je == JoyEvent::Back) return MapEv::Quit;
+    if (in.buttons) { joyHandle(je, true); return MapEv::None; }
+    if (!joyUsed) { joyUsed = true; return MapEv::Redraw; }  // 1o uso: so mostra a mira
+    if (je == JoyEvent::Select) return MapEv::Center;
+    int16_t dx = je == JoyEvent::Left ? 80 : je == JoyEvent::Right ? -80 : 0;
+    int16_t dy = je == JoyEvent::Up ? 60 : je == JoyEvent::Down ? -60 : 0;
+    map_pan(mapView, dx, dy);
+    return MapEv::Pan;
+}
+
+// Toque na analise. true = sair.
 bool mapHandleTap(uint16_t x, uint16_t y) {
     if (exit_hit(x, y)) return true;
     if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
     else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
-    else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) mapOpenPopup(mapPick(x, y, MAP_TAP_RADIUS));
+    else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) mapOpenPopup(mapPick(mapPts, mapN, x, y, MAP_TAP_RADIUS));
     return false;
 }
 
 // Abre o mapa de um arquivo do Historico. Sem PSRAM (sem sprite ou sem memoria para os
-// pontos): o detalhe antigo, sem mapa.
-// Dedo: arrastar move o mapa; toque num ponto mostra SSID/sinal/MAC (ou hora/posicao);
-// "+"/"-" mudam o zoom. Joystick: setas movem 1/4 da tela, MID mostra a rede sob a mira,
-// MID segurado alterna mapa <-> botoes, RST volta. O MID age ao soltar (segurar nao toca).
+// pontos): o detalhe antigo, sem mapa. Entrada: veja mapInput.
 void runMapView(const HistEntry& e) {
     if (menuFbReady) {
         mapPts = (MapPoint*)ps_malloc(MAP_MAX_POINTS * sizeof(MapPoint));
@@ -1324,71 +1393,29 @@ void runMapView(const HistEntry& e) {
     }
     if (st < 0) { mapFree(); return; }
 
-    bool buttons = false;     // joystick no modo botoes (+, -, sair)
-    bool midPending = false;  // MID apertado, age ao soltar
-    DragState drag;
+    MapIn in;
     focusSet(MAP_BTN_TARGETS, 3, 2, false);  // antes do quadro: o quadro cobre o cursor
-    {   // o dedo que abriu o arquivo ainda pode estar na tela: soltar nao pode virar toque
-        uint16_t x, y;
-        while (ft6336_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
-    }
-    tapLatch = TapLatch();
+    mapInputStart();
     bool dirty = true;
     uint32_t lastDraw = 0;
     while (true) {
         gpsPoll();
         geoRecTick();
-        bool quit = false;
         uint16_t x, y;
-        TouchSample ts = ft6336_sample(&x, &y);
-        if (ts != TouchSample::Error) {
-            DragOut o = drag_update(drag, ts == TouchSample::Down, x, y);
-            if (o.ev == DragEv::Move) {
-                map_pan(mapView, o.dx, o.dy);
-                mapPopup = -1;
-                dirty = true;
-            } else if (o.ev == DragEv::Tap) {
-                quit = mapHandleTap(o.x, o.y);
-                dirty = true;
-            }
+        MapEv ev = mapInput(in, &x, &y);
+        if (ev == MapEv::Quit) break;
+        if (ev == MapEv::Tap) {
+            if (mapHandleTap(x, y)) break;
+        } else if (ev == MapEv::Center) {
+            mapOpenPopup(mapPick(mapPts, mapN, 160, 120, 20));
+        } else if (ev == MapEv::Pan) {
+            mapPopup = -1;
         }
-        if (!quit && latch_take(tapLatch, &x, &y)) {  // MID no modo botoes
-            quit = mapHandleTap(x, y);
-            dirty = true;
-        }
-
-        JoyEvent je = joyPoll();
-        if (je == JoyEvent::Select) { midPending = true; je = JoyEvent::None; }
-        if (joy_hold(joyState, JOY_MID, millis(), MAP_HOLD_MS)) {
-            midPending = false;
-            buttons = !buttons;
-            joyUsed = true;
-            if (buttons && focusIdx < 0) focusIdx = 0;
-            dirty = true;
-        }
-        if (midPending && joyState.stable != JOY_MID) { midPending = false; je = JoyEvent::Select; }
-        if (je == JoyEvent::Back) quit = true;
-        else if (je != JoyEvent::None && buttons) {
-            joyHandle(je, true);  // cursor nos botoes; o MID vira toque no latch
-        } else if (je != JoyEvent::None) {
-            if (!joyUsed) {
-                joyUsed = true;  // 1o uso: so mostra a mira
-            } else if (je == JoyEvent::Select) {
-                mapOpenPopup(mapPick(160, 120, 20));
-            } else {
-                int16_t dx = je == JoyEvent::Left ? 80 : je == JoyEvent::Right ? -80 : 0;
-                int16_t dy = je == JoyEvent::Up ? 60 : je == JoyEvent::Down ? -60 : 0;
-                map_pan(mapView, dx, dy);
-                mapPopup = -1;
-            }
-            dirty = true;
-        }
-        if (quit) break;
-
+        if (ev != MapEv::None) dirty = true;
         // Arrastando: redesenha no maximo a cada 80 ms; ao soltar, uma vez.
-        if (dirty && (!drag.dragging || millis() - lastDraw >= 80)) {
-            mapDrawFrame(e, joyUsed && !buttons);
-            if (buttons) focusDrawCursor(TFT_YELLOW);
+        if (dirty && (!in.drag.dragging || millis() - lastDraw >= 80)) {
+            mapDrawFrame(e, joyUsed && !in.buttons);
+            if (in.buttons) focusDrawCursor(TFT_YELLOW);
             lastDraw = millis();
             dirty = false;
         }
