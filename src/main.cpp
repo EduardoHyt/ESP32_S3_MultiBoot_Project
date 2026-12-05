@@ -17,6 +17,7 @@
 #include "rssi_logic.h"
 #include "ruview_logic.h"
 #include "joystick_logic.h"
+#include "sd_info.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -90,6 +91,7 @@ const FocusRect EXIT_TARGET[] = {{EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H
 // Protótipos
 void initMatrix();
 void runHardwareDiagnostics();
+bool ensureSd();
 void renderMenuFrame();  // um quadro do menu (Matrix + rotulos) com double-buffer
 void handleLauncherTouch(uint16_t x, uint16_t y);
 void launchPartition(const char* label);
@@ -365,9 +367,10 @@ void runHardwareDiagnostics() {
     idle(250, false);
 
     // 1. Teste MicroSD
-    hwStatus.sdCard = SD.begin(PIN_SD_CS);
-    typeLine(hwStatus.sdCard ? "[OK]   MICROSD 64GB FAT32" : "[FAIL] MICROSD NOT DETECTED",
-             hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
+    char sdLine[48];
+    ensureSd();
+    sd_post_line(sdLine, sizeof(sdLine), hwStatus.sdCard, hwStatus.sdCard ? SD.cardSize() : 0);
+    typeLine(sdLine, hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
 
     // 2. Teste I2C PN532 (Endereço padrão 0x24)
     Wire.beginTransmission(0x24);
@@ -543,9 +546,19 @@ bool geoRecChanged = false;  // geoRecTick gravou ou parou: a tela Geo redesenha
 char geoPath[40] = "";
 const char* geoErr = nullptr; // mensagem de erro do SD, se houver
 
-// SD inicializa no POST; quando o boot pula o POST (volta pelo "sair"), inicializa aqui.
+// Monta o SD se preciso. Ja montado: confere abrindo a raiz (le o cartao); se falhar,
+// o cartao foi tirado ou trocado: desmonta e tenta montar de novo (sem reiniciar).
 bool ensureSd() {
-    if (!hwStatus.sdCard) hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    if (hwStatus.sdCard) {
+        File root = SD.open("/");
+        if (root) {
+            root.close();
+            return true;
+        }
+        SD.end();
+        hwStatus.sdCard = false;
+    }
+    hwStatus.sdCard = SD.begin(PIN_SD_CS);
     return hwStatus.sdCard;
 }
 
