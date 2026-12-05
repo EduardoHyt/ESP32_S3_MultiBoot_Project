@@ -441,7 +441,10 @@ void renderMenuChrome(G& g) {
     g.drawRect(290, 4, 22, 10, 0x07E0);
     g.fillRect(292, 6, 16, 6, 0x07E0);
 
-    // Grid 2x2 sem bordas (flutuando sobre o Matrix)
+    // Grid 2x2 sem bordas (flutuando sobre o Matrix). Fundo preto na area de cada nome:
+    // a chuva nao passa por cima das letras.
+    for (int i = 0; i < 4; i++)
+        g.fillRect(MENU_TARGETS[i].x, MENU_TARGETS[i].y, MENU_TARGETS[i].w, MENU_TARGETS[i].h, TFT_BLACK);
     // Q1: BRUCE (Top-Left)
     g.setTextDatum(MC_DATUM);
     g.setTextColor(TFT_CYAN);
@@ -570,7 +573,7 @@ void clearGeoBand(int16_t y, int16_t h) {
     for (int gy = 0; gy < 240; gy += 32)
         if (gy >= y && gy < y + h) tft.drawFastHLine(0, gy, 320, 0x0200);
     tft.drawCircle(160, 120, 45, 0x07E0);
-    tft.drawCircle(160, 120, 90, 0x03E0);
+    tft.drawCircle(160, 120, 76, 0x03E0);  // 76: nao cruza o texto do GPS (y<=42) nem o do REC (y>=200)
     tft.fillCircle(160, 120, 3, TFT_RED);
     tft.resetViewport();
 }

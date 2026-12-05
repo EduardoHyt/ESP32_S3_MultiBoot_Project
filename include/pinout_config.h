@@ -43,7 +43,8 @@
 #define PIN_EXIT_BTN      4
 
 // --- Joystick 5D (COM no GND, chaves ativas em LOW, INPUT_PULLUP) ---
-// O RST do modulo vai no GPIO 4 (PIN_EXIT_BTN); o SET fica sem ligacao.
+// O RST do modulo vai no GPIO 4 (PIN_EXIT_BTN): no launcher = voltar; nos firmwares,
+// segurar ~1 s = sair. O SET fica sem ligacao.
 // Na DevKitC-1 v1.0 o GPIO 48 tambem liga no LED RGB: nao usar o 48 como saida de LED.
 #define PIN_JOY_UP       40
 #define PIN_JOY_DOWN     41
