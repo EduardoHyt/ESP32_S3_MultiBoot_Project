@@ -1197,12 +1197,14 @@ void mapButton(int16_t x, const char* label, uint16_t color) {
     menuFb.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
 }
 
-// Redes (quadrados 3x3 na cor do RSSI; sem RSSI, ciano).
+// Redes (quadrados 3x3 na cor do RSSI com borda preta; sem RSSI, ciano).
 void mapDrawNets(const MapPoint* p, int n) {
     int16_t sx, sy;
     for (int i = 0; i < n; i++)
-        if (map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &sx, &sy))
+        if (map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &sx, &sy)) {
+            menuFb.fillRect(sx - 2, sy - 2, 5, 5, TFT_BLACK);  // borda: o verde nao some nas avenidas
             menuFb.fillRect(sx - 1, sy - 1, 3, 3, p[i].rssi ? rssi_color(p[i].rssi) : TFT_CYAN);
+        }
 }
 
 // Quadro de informacao (mapPop[0..2]) ao lado do ponto (sx, sy), dentro da area do mapa.
@@ -1265,19 +1267,36 @@ void mapDrawFrame(const HistEntry& e, bool cursor) {
     mapDrawTiles();
     int16_t sx, sy;
     if (mapKind == LogKind::GeoTrack) {
-        bool havePrev = false;
-        int16_t px = 0, py = 0;
-        for (int i = 0; i < mapN; i++) {
-            bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
-            if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0x07E0);
-            havePrev = vis;
-            px = sx;
-            py = sy;
+        // Trajeto em magenta com borda escura (2 passadas): verde sumiria nas avenidas.
+        for (int pass = 0; pass < 2; pass++) {
+            bool havePrev = false;
+            int16_t px = 0, py = 0;
+            for (int i = 0; i < mapN; i++) {
+                bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
+                if (vis && havePrev) {
+                    if (pass == 0) {
+                        menuFb.drawLine(px - 1, py, sx - 1, sy, TFT_BLACK);
+                        menuFb.drawLine(px + 1, py, sx + 1, sy, TFT_BLACK);
+                        menuFb.drawLine(px, py - 1, sx, sy - 1, TFT_BLACK);
+                        menuFb.drawLine(px, py + 1, sx, sy + 1, TFT_BLACK);
+                    } else {
+                        menuFb.drawLine(px, py, sx, sy, TFT_MAGENTA);
+                    }
+                }
+                havePrev = vis;
+                px = sx;
+                py = sy;
+            }
         }
         if (mapN > 0) {
-            if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
-            if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy))
+            if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) {
+                menuFb.fillCircle(sx, sy, 4, TFT_BLACK);
+                menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
+            }
+            if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy)) {
+                menuFb.fillCircle(sx, sy, 4, TFT_BLACK);
                 menuFb.fillCircle(sx, sy, 3, TFT_RED);
+            }
         }
     } else {
         mapDrawNets(mapPts, mapN);
