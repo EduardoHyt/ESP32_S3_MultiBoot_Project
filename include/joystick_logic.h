@@ -5,12 +5,13 @@
 #include <stdint.h>
 
 constexpr uint8_t JOY_UP = 1, JOY_DOWN = 2, JOY_LEFT = 4, JOY_RIGHT = 8, JOY_MID = 16;
+constexpr uint8_t JOY_BACK = 32;  // RST do modulo (GPIO 4): no launcher = voltar
 
 constexpr uint32_t JOY_DEBOUNCE_MS = 30;      // mascara igual por este tempo vira estavel
 constexpr uint32_t JOY_REPEAT_FIRST_MS = 400; // cima/baixo segurados: 1a repeticao
 constexpr uint32_t JOY_REPEAT_MS = 120;       // depois, a cada
 
-enum class JoyEvent : uint8_t { None, Up, Down, Left, Right, Select };
+enum class JoyEvent : uint8_t { None, Up, Down, Left, Right, Select, Back };
 
 struct JoyState {
     uint8_t raw = 0;          // ultima mascara lida
@@ -26,6 +27,7 @@ inline JoyEvent joy_event_of(uint8_t mask) {
         case JOY_LEFT: return JoyEvent::Left;
         case JOY_RIGHT: return JoyEvent::Right;
         case JOY_MID: return JoyEvent::Select;
+        case JOY_BACK: return JoyEvent::Back;
         default: return JoyEvent::None;  // nada ou mais de uma direcao
     }
 }
@@ -60,6 +62,14 @@ struct FocusRect { int16_t x, y, w, h; };
 inline void focus_center(const FocusRect& r, uint16_t* x, uint16_t* y) {
     *x = (uint16_t)(r.x + r.w / 2);
     *y = (uint16_t)(r.y + r.h / 2);
+}
+
+// Indice ao entrar numa lista de alvos: o salvo (se ainda valido; ex.: volta ao menu no
+// item de onde saiu), senao o 1o alvo se o joystick ja foi usado, senao sem cursor (-1).
+inline int focus_enter(int saved, int n, bool joyUsed) {
+    if (n <= 0) return -1;
+    if (saved >= 0 && saved < n) return saved;
+    return joyUsed ? 0 : -1;
 }
 
 // Alvo tocado em (x,y): o 1o cujo retangulo, crescido 'pad' px de cada lado, contem o

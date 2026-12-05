@@ -114,6 +114,7 @@ void setup() {
 
     const uint8_t joyPins[] = {PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT, PIN_JOY_MID};
     for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
+    pinMode(PIN_EXIT_BTN, INPUT_PULLUP);  // RST do joystick: no launcher = voltar
 
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -179,9 +180,14 @@ void focusDrawCursor(uint16_t color) {
 }
 
 // Chame depois de desenhar a tela. Outra lista: cursor no 1o alvo (se o joystick ja
-// foi usado). Mesma lista redesenhada (ex.: pagina do historico): mantem o indice.
+// foi usado); o menu volta ao item de onde saiu (um MID sem querer nao abre o Bruce).
+// Mesma lista redesenhada (ex.: pagina do historico): mantem o indice.
 void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame) {
-    if (t != focusT) focusIdx = joyUsed ? 0 : -1;
+    static int menuSavedIdx = -1;
+    if (t != focusT) {
+        if (focusT == MENU_TARGETS) menuSavedIdx = focusIdx;
+        focusIdx = focus_enter(t == MENU_TARGETS ? menuSavedIdx : -1, n, joyUsed);
+    }
     if (focusIdx >= n) focusIdx = n > 0 ? 0 : -1;
     focusT = t;
     focusN = n;
@@ -197,6 +203,7 @@ JoyEvent joyPoll() {
     if (digitalRead(PIN_JOY_LEFT) == LOW) m |= JOY_LEFT;
     if (digitalRead(PIN_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
     if (digitalRead(PIN_JOY_MID) == LOW) m |= JOY_MID;
+    if (digitalRead(PIN_EXIT_BTN) == LOW) m |= JOY_BACK;  // RST do modulo
     return joy_update(joyState, m, millis());
 }
 
@@ -210,6 +217,10 @@ void focusTap(int i, bool keepTaps) {
 
 void joyHandle(JoyEvent e, bool keepTaps) {
     if (focusN <= 0) return;
+    if (e == JoyEvent::Back) {
+        focusTap(focusBack, keepTaps);  // RST = voltar, com ou sem cursor (menu: nada)
+        return;
+    }
     if (focusIdx < 0 || focusIdx >= focusN) {
         // 1o uso: so mostra o cursor, nao seleciona nada
         joyUsed = true;
@@ -573,7 +584,9 @@ void drawGeoButtons() {
         {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
         {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
     };
-    focusSet(GEO_TARGETS, 4, 3, false);
+    // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
+    // ou o MID no "sair".
+    focusSet(GEO_TARGETS, 4, geoRec ? -1 : 3, false);
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.
@@ -937,7 +950,8 @@ const uint32_t HIST_DETAIL_MAX_LINES = 40000;
 bool histScanTick(uint32_t n) {
     if ((n & 0x3F) != 0) return false;
     gpsPoll();
-    if (joyPoll() == JoyEvent::Left) return true;  // LFT = voltar tambem cancela
+    JoyEvent je = joyPoll();
+    if (je == JoyEvent::Left || je == JoyEvent::Back) return true;  // LFT/RST = voltar tambem cancela
     uint16_t x, y;
     return ft6336_tap(&x, &y) && exit_hit(x, y);
 }

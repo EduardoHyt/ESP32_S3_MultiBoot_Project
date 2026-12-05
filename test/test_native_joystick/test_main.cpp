@@ -132,6 +132,28 @@ void test_hit_outside_is_none() {
     TEST_ASSERT_EQUAL(-1, focus_hit(MENU, 0, 80, 65, 10));
 }
 
+// RST do modulo (GPIO 4) no launcher: evento Voltar, um so por aperto.
+void test_back_event_no_repeat() {
+    JoyState s;
+    int n = 0;
+    for (uint32_t t = 0; t <= 2000; t += 10)
+        if (joy_update(s, JOY_BACK, t) == JoyEvent::Back) n++;
+    TEST_ASSERT_EQUAL(1, n);
+}
+
+// Ao entrar numa lista: volta ao indice salvo se ainda valido; senao 1o alvo
+// (joystick ja usado) ou sem cursor.
+void test_enter_restores_saved_index() {
+    TEST_ASSERT_EQUAL(3, focus_enter(3, 5, true));
+    TEST_ASSERT_EQUAL(3, focus_enter(3, 5, false));
+}
+void test_enter_without_saved_index() {
+    TEST_ASSERT_EQUAL(0, focus_enter(-1, 5, true));
+    TEST_ASSERT_EQUAL(-1, focus_enter(-1, 5, false));
+    TEST_ASSERT_EQUAL(0, focus_enter(7, 5, true));   // salvo fora da faixa
+    TEST_ASSERT_EQUAL(-1, focus_enter(2, 0, true));  // lista vazia
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -151,5 +173,8 @@ int main(int, char**) {
     RUN_TEST(test_keep_role_row_clamped);
     RUN_TEST(test_hit_inside_and_margin);
     RUN_TEST(test_hit_outside_is_none);
+    RUN_TEST(test_back_event_no_repeat);
+    RUN_TEST(test_enter_restores_saved_index);
+    RUN_TEST(test_enter_without_saved_index);
     return UNITY_END();
 }
