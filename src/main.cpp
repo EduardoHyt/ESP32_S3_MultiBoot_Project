@@ -76,7 +76,9 @@ void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame);
 JoyEvent joyPoll();
 void joyHandle(JoyEvent e, bool keepTaps);
 
-// Alvos do menu: os centros caem nas zonas do handleLauncherTouch.
+// Alvos do menu (joystick e touch). O touch aceita o alvo + MENU_TOUCH_PAD de margem.
+// A ordem importa no handleLauncherTouch: 0..3 firmwares/mapa, 4 titulo.
+constexpr int16_t MENU_TOUCH_PAD = 10;
 const FocusRect MENU_TARGETS[] = {
     {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
     {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
@@ -469,19 +471,11 @@ void renderMenuFrame() {
     }
 }
 
+// Toque so vale sobre o nome (alvo + margem): toque perdido no quadrante nao abre nada.
 void handleLauncherTouch(uint16_t x, uint16_t y) {
-    if (y < 20) {
-        // Toque no titulo (a esquerda da barra): roda o diagnostico de hardware (POST).
-        if (x < 160) runHardwareDiagnostics();
-        return;
-    }
-
-    int col = (x < 160) ? 0 : 1;
-    int row = (y < 130) ? 0 : 1;
-    int fwIndex = row * 2 + col;
-
-    // Inicia o Firmware selecionado
-    if (fwIndex == 0) launchPartition("app1"); // Bruce
+    int fwIndex = focus_hit(MENU_TARGETS, MENU_TARGETS_N, x, y, MENU_TOUCH_PAD);
+    if (fwIndex == 4) runHardwareDiagnostics();  // titulo: diagnostico de hardware (POST)
+    else if (fwIndex == 0) launchPartition("app1"); // Bruce
     else if (fwIndex == 1) launchPartition("app2"); // GhostESP
     else if (fwIndex == 2) launchPartition("app3"); // Marauder
     else if (fwIndex == 3) {

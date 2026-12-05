@@ -62,6 +62,17 @@ inline void focus_center(const FocusRect& r, uint16_t* x, uint16_t* y) {
     *y = (uint16_t)(r.y + r.h / 2);
 }
 
+// Alvo tocado em (x,y): o 1o cujo retangulo, crescido 'pad' px de cada lado, contem o
+// ponto; -1 se nenhum (toque fora dos alvos nao faz nada).
+inline int focus_hit(const FocusRect* t, int n, int32_t x, int32_t y, int16_t pad) {
+    for (int i = 0; i < n; i++) {
+        if (x >= t[i].x - pad && x < t[i].x + t[i].w + pad &&
+            y >= t[i].y - pad && y < t[i].y + t[i].h + pad)
+            return i;
+    }
+    return -1;
+}
+
 // Lista [linhas..., botoes fixos] cujo numero de linhas mudou (ex.: pagina do historico):
 // indice equivalente na lista nova. Botao continua o mesmo botao; linha fica na faixa
 // (sem linhas: 1o botao).

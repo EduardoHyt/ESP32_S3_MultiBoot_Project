@@ -118,6 +118,20 @@ void test_keep_role_row_clamped() {
     TEST_ASSERT_EQUAL(0, focus_keep_role(5, 8, 0));  // sem linhas: 1o botao
 }
 
+// Toque so vale perto do alvo (retangulo + margem); fora de todos: -1.
+void test_hit_inside_and_margin() {
+    TEST_ASSERT_EQUAL(0, focus_hit(MENU, MENU_N, 80, 65, 10));    // centro do BRUCE
+    TEST_ASSERT_EQUAL(0, focus_hit(MENU, MENU_N, 11, 41, 10));    // dentro da margem
+    TEST_ASSERT_EQUAL(3, focus_hit(MENU, MENU_N, 240, 175, 10));  // MAPA
+    TEST_ASSERT_EQUAL(4, focus_hit(MENU, MENU_N, 30, 8, 10));     // titulo
+}
+void test_hit_outside_is_none() {
+    TEST_ASSERT_EQUAL(-1, focus_hit(MENU, MENU_N, 80, 110, 10));  // fundo do quadrante (antigo (i))
+    TEST_ASSERT_EQUAL(-1, focus_hit(MENU, MENU_N, 9, 65, 10));    // logo alem da margem
+    TEST_ASSERT_EQUAL(-1, focus_hit(MENU, MENU_N, 240, 220, 10)); // rodape
+    TEST_ASSERT_EQUAL(-1, focus_hit(MENU, 0, 80, 65, 10));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -135,5 +149,7 @@ int main(int, char**) {
     RUN_TEST(test_center);
     RUN_TEST(test_keep_role_button_after_page_change);
     RUN_TEST(test_keep_role_row_clamped);
+    RUN_TEST(test_hit_inside_and_margin);
+    RUN_TEST(test_hit_outside_is_none);
     return UNITY_END();
 }
