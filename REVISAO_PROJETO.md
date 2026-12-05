@@ -1,5 +1,7 @@
 # Revisão do Projeto: ESP32-S3 Multi-Boot Cyber-Deck
 
+> **Desatualizado (revisão de 2026-12-03).** O estado atual (joystick, mapa offline, mapa ao vivo, Wi-Fi, medições e pendências) está no `CLAUDE.md` e em `docs/arquitetura-geomap-ruview.md`. Este arquivo fica como registro histórico.
+
 > Documento de revisão gerado a partir da leitura da documentação, do `platformio.ini`, do `README.md`, da estrutura de arquivos e dos módulos de `include/`. O `src/main.cpp` (1011 linhas) não foi revisado linha a linha nesta passada; os pontos sobre ele devem ser confirmados.
 
 ---

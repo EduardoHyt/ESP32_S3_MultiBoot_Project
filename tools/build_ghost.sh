@@ -29,10 +29,13 @@ if [ ! -d "$DIR/.git" ]; then
     mkdir -p "$(dirname "$DIR")"
     git clone --filter=blob:none "$GHOST_REPO" "$DIR"
 fi
-git -C "$DIR" fetch --depth 1 origin "$GHOST_COMMIT" 2>/dev/null || true
+# O clone ja traz o historico; so busca se o commit fixado ainda nao estiver nele
+git -C "$DIR" cat-file -e "$GHOST_COMMIT^{commit}" 2>/dev/null || git -C "$DIR" fetch origin "$GHOST_COMMIT"
 # -f descarta o patch de uma rodada anterior; o patch e aplicado de novo abaixo.
 # (O unico submodulo, plugins/examples/doom_port, nao entra no firmware.)
 git -C "$DIR" checkout -q -f "$GHOST_COMMIT"
+# main/cyberdeck nao e do Ghost (o checkout nao mexe): sem apagar, sobraria arquivo de uma rodada antiga
+rm -rf "$DIR/main/cyberdeck"
 
 # O CMake do Ghost le um unico sdkconfig.defaults (como no CI dele). Base + overrides:
 # numa mesma lista de defaults a ultima atribuicao de cada chave vence.

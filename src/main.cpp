@@ -16,6 +16,12 @@
 #include "history_logic.h"
 #include "rssi_logic.h"
 #include "ruview_logic.h"
+#include "joystick_logic.h"
+#include "sd_info.h"
+#include "line_reader.h"
+#include "map_logic.h"
+#include "wigle_writer.h"
+#include <WiFi.h>
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -62,16 +68,41 @@ void idle(uint32_t ms, bool keepTaps = true);
 bool geoRecTick();
 bool takeTap(uint16_t* x, uint16_t* y);
 
+// Joystick 5D: cada tela publica os alvos que ja aceita por toque (focusSet); o joystick
+// move o cursor entre eles e o MID vira um toque no centro do alvo (via tapLatch).
+JoyState joyState;
+const FocusRect* focusT = nullptr;
+int focusN = 0;
+int focusIdx = -1;        // -1: sem cursor (o joystick ainda nao foi usado)
+int focusBack = -1;       // alvo que o LFT aciona quando nao ha nada a esquerda
+bool focusInFrame = false; // menu: o cursor vai no framebuffer, nao direto na tela
+bool joyUsed = false;
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame);
+JoyEvent joyPoll();
+void joyHandle(JoyEvent e, bool keepTaps);
+
+// Alvos do menu (joystick e touch). O touch aceita o alvo + MENU_TOUCH_PAD de margem.
+// A ordem importa no handleLauncherTouch: 0..3 firmwares/mapa, 4 titulo.
+constexpr int16_t MENU_TOUCH_PAD = 10;
+const FocusRect MENU_TARGETS[] = {
+    {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
+    {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
+    {20, 2, 120, 14},                         // titulo (POST)
+};
+const int MENU_TARGETS_N = sizeof(MENU_TARGETS) / sizeof(MENU_TARGETS[0]);
+const FocusRect EXIT_TARGET[] = {{EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H}};
+
 // Protótipos
 void initMatrix();
 void runHardwareDiagnostics();
+bool ensureSd();
 void renderMenuFrame();  // um quadro do menu (Matrix + rotulos) com double-buffer
 void handleLauncherTouch(uint16_t x, uint16_t y);
-void showFirmwareInfoModal(int fwIndex);
 void launchPartition(const char* label);
 void runGeoRuViewApp();
 void runHistoryApp();
 void runRuViewApp();
+void runLiveMap();
 void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* label);
 void drawGpsInfo();
 GpsState gpsCurrentState();
@@ -87,6 +118,10 @@ void setup() {
 
     pinMode(PIN_TFT_BL, OUTPUT);
     digitalWrite(PIN_TFT_BL, HIGH);
+
+    const uint8_t joyPins[] = {PIN_JOY_UP, PIN_JOY_DOWN, PIN_JOY_LEFT, PIN_JOY_RIGHT, PIN_JOY_MID};
+    for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
+    pinMode(PIN_EXIT_BTN, INPUT_PULLUP);  // RST do joystick: no launcher = voltar
 
     SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -138,8 +173,92 @@ void idle(uint32_t ms, bool keepTaps) {
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
         if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        JoyEvent e = joyPoll();
+        if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
     } while (millis() - start < ms);
+}
+
+// Cursor do joystick fora do menu: contorno 3 px em volta do alvo (apaga com TFT_BLACK).
+bool focusGridBg = false;  // tela com a grade da Geo por baixo (o apagar redesenha a grade)
+
+void focusDrawCursor(uint16_t color) {
+    if (focusInFrame || focusIdx < 0 || focusIdx >= focusN) return;
+    const FocusRect& r = focusT[focusIdx];
+    tft.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, color);
+    if (color == TFT_BLACK && focusGridBg) {  // sem pontinhos pretos na grade
+        GridSeg g[24];
+        int n = focus_grid_repair(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 32, g, 24);
+        for (int i = 0; i < n; i++) {
+            if (g[i].horiz) tft.drawFastHLine(g[i].x, g[i].y, g[i].len, 0x0200);
+            else tft.drawFastVLine(g[i].x, g[i].y, g[i].len, 0x0200);
+        }
+    }
+}
+
+// Chame depois de desenhar a tela. Outra lista: cursor no 1o alvo (se o joystick ja
+// foi usado); o menu volta ao item de onde saiu (um MID sem querer nao abre o Bruce).
+// Mesma lista redesenhada (ex.: pagina do historico): mantem o indice.
+void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame) {
+    static int menuSavedIdx = -1;
+    if (t != focusT) {
+        if (focusT == MENU_TARGETS) menuSavedIdx = focusIdx;
+        focusIdx = focus_enter(t == MENU_TARGETS ? menuSavedIdx : -1, n, joyUsed);
+    }
+    if (focusIdx >= n) focusIdx = n > 0 ? 0 : -1;
+    focusT = t;
+    focusN = n;
+    focusBack = backIdx;
+    focusInFrame = inFrame;
+    focusGridBg = false;  // so a Geo liga (depois do focusSet)
+    focusDrawCursor(TFT_YELLOW);
+}
+
+JoyEvent joyPoll() {
+    uint8_t m = 0;
+    if (digitalRead(PIN_JOY_UP) == LOW) m |= JOY_UP;
+    if (digitalRead(PIN_JOY_DOWN) == LOW) m |= JOY_DOWN;
+    if (digitalRead(PIN_JOY_LEFT) == LOW) m |= JOY_LEFT;
+    if (digitalRead(PIN_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
+    if (digitalRead(PIN_JOY_MID) == LOW) m |= JOY_MID;
+    if (digitalRead(PIN_EXIT_BTN) == LOW) m |= JOY_BACK;  // RST do modulo
+    return joy_update(joyState, m, millis());
+}
+
+// "Toque" no centro do alvo i (so quando a espera guarda toques).
+void focusTap(int i, bool keepTaps) {
+    if (!keepTaps || i < 0 || i >= focusN) return;
+    uint16_t x, y;
+    focus_center(focusT[i], &x, &y);
+    latch_put(tapLatch, x, y);
+}
+
+void joyHandle(JoyEvent e, bool keepTaps) {
+    if (focusN <= 0) return;
+    if (e == JoyEvent::Back) {
+        focusTap(focusBack, keepTaps);  // RST = voltar, com ou sem cursor (menu: nada)
+        return;
+    }
+    if (focusIdx < 0 || focusIdx >= focusN) {
+        // 1o uso: so mostra o cursor, nao seleciona nada
+        joyUsed = true;
+        focusIdx = 0;
+        focusDrawCursor(TFT_YELLOW);
+        return;
+    }
+    joyUsed = true;
+    if (e == JoyEvent::Select) {
+        focusTap(focusIdx, keepTaps);
+        return;
+    }
+    int next = focus_move(focusT, focusN, focusIdx, e);
+    if (next != focusIdx) {
+        focusDrawCursor(TFT_BLACK);
+        focusIdx = next;
+        focusDrawCursor(TFT_YELLOW);
+    } else if (e == JoyEvent::Left) {
+        focusTap(focusBack, keepTaps);  // nada a esquerda: LFT = voltar
+    }
 }
 
 // Toque guardado primeiro; senao, le o touch agora.
@@ -159,6 +278,7 @@ void loop() {
     bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LAUNCHER_MENU) {
+        focusSet(MENU_TARGETS, MENU_TARGETS_N, -1, true);
         renderMenuFrame();
         if (touched) {
             handleLauncherTouch(x, y);
@@ -263,9 +383,10 @@ void runHardwareDiagnostics() {
     idle(250, false);
 
     // 1. Teste MicroSD
-    hwStatus.sdCard = SD.begin(PIN_SD_CS);
-    typeLine(hwStatus.sdCard ? "[OK]   MICROSD 64GB FAT32" : "[FAIL] MICROSD NOT DETECTED",
-             hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
+    char sdLine[48];
+    ensureSd();
+    sd_post_line(sdLine, sizeof(sdLine), hwStatus.sdCard, hwStatus.sdCard ? SD.cardSize() : 0);
+    typeLine(sdLine, hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
 
     // 2. Teste I2C PN532 (Endereço padrão 0x24)
     Wire.beginTransmission(0x24);
@@ -324,7 +445,7 @@ void renderMenuChrome(G& g) {
         g.setTextDatum(BC_DATUM);
         g.setTextSize(1);
         g.setTextColor(TFT_RED, TFT_BLACK);
-        g.drawString("TOUCH FT6336 NAO RESPONDE - VERIFIQUE CTP_SDA/SCL/RST", 160, 238);
+        g.drawString("TOUCH NAO RESPONDE - USE O JOYSTICK", 160, 238);
     }
     // Barra Superior
     g.fillRect(0, 0, 320, 18, TFT_BLACK);
@@ -336,43 +457,38 @@ void renderMenuChrome(G& g) {
     g.drawRect(290, 4, 22, 10, 0x07E0);
     g.fillRect(292, 6, 16, 6, 0x07E0);
 
-    // Grid 2x2 sem bordas (flutuando sobre o Matrix)
+    // Grid 2x2 sem bordas (flutuando sobre o Matrix). Fundo preto na area de cada nome:
+    // a chuva nao passa por cima das letras.
+    for (int i = 0; i < 4; i++)
+        g.fillRect(MENU_TARGETS[i].x, MENU_TARGETS[i].y, MENU_TARGETS[i].w, MENU_TARGETS[i].h, TFT_BLACK);
     // Q1: BRUCE (Top-Left)
     g.setTextDatum(MC_DATUM);
     g.setTextColor(TFT_CYAN);
     g.setTextSize(2);
     g.drawString("BRUCE", 80, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 108);
 
     // Q2: GHOST ESP (Top-Right)
     g.setTextColor(0x915F); // Roxo Neon
-    g.setTextSize(2);
     g.drawString("GHOST ESP", 240, 65);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 108);
 
     // Q3: MARAUDER (Bottom-Left)
     g.setTextColor(TFT_RED);
-    g.setTextSize(2);
     g.drawString("MARAUDER", 80, 175);
-    g.setTextSize(1);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 80, 218);
 
     // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
-    g.setTextColor(TFT_RED);
     g.setTextSize(1);
     g.drawString("HACKER MAP", 240, 168);
     g.setTextColor(TFT_WHITE);
     g.drawString("GEO EXPLOIT", 240, 182);
-    g.setTextColor(0x07E0);
-    g.drawString("(i)", 240, 218);
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
     // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
+
+    // Cursor do joystick dentro do proprio quadro (sem desenhar direto na tela: nao pisca)
+    if (focusInFrame && focusIdx >= 0 && focusIdx < focusN) {
+        const FocusRect& r = focusT[focusIdx];
+        g.drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, TFT_YELLOW);
+    }
 }
 
 // Um quadro do menu. Com framebuffer na PSRAM: compoe fora da tela e envia de uma vez
@@ -388,71 +504,16 @@ void renderMenuFrame() {
     }
 }
 
+// Toque so vale sobre o nome (alvo + margem): toque perdido no quadrante nao abre nada.
 void handleLauncherTouch(uint16_t x, uint16_t y) {
-    if (y < 20) {
-        // Toque no titulo (a esquerda da barra): roda o diagnostico de hardware (POST).
-        if (x < 160) runHardwareDiagnostics();
-        return;
-    }
-
-    int col = (x < 160) ? 0 : 1;
-    int row = (y < 130) ? 0 : 1;
-    int fwIndex = row * 2 + col;
-
-    // Verifica se tocou na área do botão (i) na parte inferior de cada quadrante
-    bool isInfoTap = (row == 0 && y > 95) || (row == 1 && y > 205);
-
-    if (isInfoTap) {
-        showFirmwareInfoModal(fwIndex);
-        return;
-    }
-
-    // Inicia o Firmware selecionado
-    if (fwIndex == 0) launchPartition("app1"); // Bruce
+    int fwIndex = focus_hit(MENU_TARGETS, MENU_TARGETS_N, x, y, MENU_TOUCH_PAD);
+    if (fwIndex == 4) runHardwareDiagnostics();  // titulo: diagnostico de hardware (POST)
+    else if (fwIndex == 0) launchPartition("app1"); // Bruce
     else if (fwIndex == 1) launchPartition("app2"); // GhostESP
     else if (fwIndex == 2) launchPartition("app3"); // Marauder
     else if (fwIndex == 3) {
         currentState = STATE_GEO_RUVIEW;
     }
-}
-
-void showFirmwareInfoModal(int fwIndex) {
-    tft.fillRect(20, 35, 280, 170, TFT_BLACK);
-    tft.drawRect(20, 35, 280, 170, 0x07E0);
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(0x07E0);
-    tft.setTextSize(2);
-
-    if (fwIndex == 0) {
-        tft.drawString("BRUCE FIRMWARE", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Multi-tool RF (CC1101), NFC (PN532),", 32, 80);
-        tft.drawString("IR Blaster, BadUSB e analise Wi-Fi/BLE.", 32, 95);
-    } else if (fwIndex == 1) {
-        tft.drawString("GHOST ESP", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Auditoria wireless rapida, beacon spam,", 32, 80);
-        tft.drawString("deauth, captura handshake e BLE.", 32, 95);
-    } else if (fwIndex == 2) {
-        tft.drawString("ESP32 MARAUDER", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Suite ofensiva Wi-Fi/Bluetooth, Sniffer", 32, 80);
-        tft.drawString("PCAP no MicroSD, Wardriving com GPS.", 32, 95);
-    } else {
-        tft.drawString("GEO EXPLOIT / RUVIEW", 32, 48);
-        tft.setTextSize(1);
-        tft.drawString("Mapa Offline SD + GPS NEO-M8N +", 32, 80);
-        tft.drawString("Scanner Bluetooth Find Hub / Tags.", 32, 95);
-    }
-
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("[ TOQUE PARA FECHAR ]", 160, 185);
-    idle(300, false);
-    tapLatch = TapLatch();
-    uint16_t tx, ty;
-    // keepTaps=true: o idle guarda o toque no latch e o takeTap o entrega.
-    while (!takeTap(&tx, &ty)) idle(20);
 }
 
 void launchPartition(const char* label) {
@@ -492,6 +553,7 @@ void launchPartition(const char* label) {
 const int16_t REC_BTN_X = 4;
 const int16_t HIST_BTN_X = 64;  // sem sobrepor a area de toque do REC
 const int16_t RV_BTN_X = 124;   // RADAR (RuView)
+const int16_t MAP_BTN_X = 184;  // MAPA (mapa ao vivo)
 
 // Gravacao do trajeto no SD
 File geoFile;
@@ -504,9 +566,19 @@ bool geoRecChanged = false;  // geoRecTick gravou ou parou: a tela Geo redesenha
 char geoPath[40] = "";
 const char* geoErr = nullptr; // mensagem de erro do SD, se houver
 
-// SD inicializa no POST; quando o boot pula o POST (volta pelo "sair"), inicializa aqui.
+// Monta o SD se preciso. Ja montado: confere abrindo a raiz (le o cartao); se falhar,
+// o cartao foi tirado ou trocado: desmonta e tenta montar de novo (sem reiniciar).
 bool ensureSd() {
-    if (!hwStatus.sdCard) hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    if (hwStatus.sdCard) {
+        File root = SD.open("/");
+        if (root) {
+            root.close();
+            return true;
+        }
+        SD.end();
+        hwStatus.sdCard = false;
+    }
+    hwStatus.sdCard = SD.begin(PIN_SD_CS);
     return hwStatus.sdCard;
 }
 
@@ -518,7 +590,7 @@ void clearGeoBand(int16_t y, int16_t h) {
     for (int gy = 0; gy < 240; gy += 32)
         if (gy >= y && gy < y + h) tft.drawFastHLine(0, gy, 320, 0x0200);
     tft.drawCircle(160, 120, 45, 0x07E0);
-    tft.drawCircle(160, 120, 90, 0x03E0);
+    tft.drawCircle(160, 120, 76, 0x03E0);  // 76: nao cruza o texto do GPS (y<=42) nem o do REC (y>=200)
     tft.fillCircle(160, 120, 3, TFT_RED);
     tft.resetViewport();
 }
@@ -537,8 +609,20 @@ void drawGeoButtons() {
     else drawButton(REC_BTN_X, "REC", 0x07E0);
     drawButton(HIST_BTN_X, "HIST", TFT_CYAN);
     drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
+    drawButton(MAP_BTN_X, "MAPA", TFT_CYAN);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
     launcher_exit_draw(drawExitButton);
+    static const FocusRect GEO_TARGETS[] = {
+        {REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    };
+    // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
+    // ou o MID no "sair".
+    focusSet(GEO_TARGETS, 5, geoRec ? -1 : 4, false);
+    focusGridBg = true;
 }
 
 // Linha de estado da gravacao, logo acima dos botoes.
@@ -714,6 +798,11 @@ void runGeoRuViewApp() {
             } else if (rect_hit(x, y, RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 currentState = STATE_RUVIEW;   // o REC continua gravando (idle)
                 break;
+            } else if (rect_hit(x, y, MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                runLiveMap();  // o REC continua gravando
+                drawGeoScreen();
+                tapLatch = TapLatch();
+                lastGpsDraw = millis();
             }
         }
         idle(30);
@@ -739,36 +828,9 @@ int histCount = 0;
 int histTop = 0;
 bool histTruncated = false;  // havia mais arquivos que HIST_MAX
 
-// Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD).
-// Linhas maiores que o buffer de saida sao cortadas e o resto e descartado.
-struct LineReader {
-    File& f;
-    uint8_t buf[512];
-    int pos = 0;
-    int len = 0;
-    explicit LineReader(File& file) : f(file) {}
-    bool next(char* out, size_t n) {
-        size_t used = 0;
-        bool gotAny = false;
-        while (true) {
-            if (pos >= len) {
-                len = f.read(buf, sizeof(buf));
-                pos = 0;
-                if (len <= 0) {
-                    len = 0;
-                    out[used] = '\0';
-                    return gotAny;
-                }
-            }
-            char c = (char)buf[pos++];
-            gotAny = true;
-            if (c == '\n') break;
-            if (c != '\r' && used + 1 < n) out[used++] = c;
-        }
-        out[used] = '\0';
-        return true;
-    }
-};
+// Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD); guarda a
+// posicao da linha (lineStart) para o mapa reabrir so a linha de um ponto.
+using LineReader = LineReaderT<File>;
 
 void histConsider(File& f) {
     const char* path = f.path();
@@ -867,11 +929,26 @@ void drawHistoryList() {
     drawButton(HIST_UP_X, "ACIMA", histTop > 0 ? 0x07E0 : 0x0200);
     drawButton(HIST_DOWN_X, "ABAIXO", histTop + HIST_ROWS < histCount ? 0x07E0 : 0x0200);
     launcher_exit_draw(drawExitButton);
+
+    // Alvos: linhas visiveis, ACIMA, ABAIXO e sair (o LFT sem alvo a esquerda = sair)
+    static FocusRect histTargets[HIST_ROWS + 3];
+    static int histTargetRows = 0;
+    int n = 0;
+    for (int i = 0; i < HIST_ROWS && histTop + i < histCount; i++)
+        histTargets[n++] = {8, (int16_t)(HIST_LIST_Y + i * HIST_ROW_H), 304, HIST_ROW_H - 2};
+    // Troca de pagina muda o numero de linhas: o botao focado continua o mesmo botao
+    if (focusT == histTargets && focusIdx >= 0) focusIdx = focus_keep_role(focusIdx, histTargetRows, n);
+    histTargetRows = n;
+    histTargets[n++] = {HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = {HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = EXIT_TARGET[0];
+    focusSet(histTargets, n, n - 1, false);
 }
 
 // Espera o toque em "sair" (o idle guarda o toque no latch; o takeTap o entrega).
 void waitExitTap() {
     launcher_exit_draw(drawExitButton);
+    focusSet(EXIT_TARGET, 1, 0, false);  // MID ou LFT saem
     tapLatch = TapLatch();
     uint16_t x, y;
     while (true) {
@@ -887,6 +964,8 @@ const uint32_t HIST_DETAIL_MAX_LINES = 40000;
 bool histScanTick(uint32_t n) {
     if ((n & 0x3F) != 0) return false;
     gpsPoll();
+    JoyEvent je = joyPoll();
+    if (je == JoyEvent::Left || je == JoyEvent::Back) return true;  // LFT/RST = voltar tambem cancela
     uint16_t x, y;
     return ft6336_tap(&x, &y) && exit_hit(x, y);
 }
@@ -995,6 +1074,788 @@ void showHistoryDetail(const HistEntry& e) {
     waitExitTap();
 }
 
+// ---------- Mapa na analise: quadrados do SD (/mapa) com os pontos por cima ----------
+// Os pontos ficam numa lista na PSRAM (alocada ao abrir, liberada ao sair), em pixels do
+// zoom 17 com a posicao da linha no arquivo. Cada quadro e montado no menuFb e enviado.
+
+struct MapPoint { int32_t x17, y17; uint32_t off; int8_t rssi; uint8_t file; uint8_t pad[2]; };  // 16 B; file = indice em histList (ao vivo)
+MapPoint* mapPts = nullptr;
+int mapN = 0;
+bool mapPartial = false;
+MapView mapView;
+LogKind mapKind = LogKind::None;
+HistCols mapCols;
+File mapFile;            // aberto enquanto o mapa esta na tela (o toque num ponto le a linha)
+char mapSum[48];         // resumo do rodape
+int16_t* mapSx = nullptr;  // posicao na tela de cada ponto (PSRAM), so para achar o tocado
+int16_t* mapSy = nullptr;
+int mapPopup = -1;         // ponto com o quadro de informacao aberto (-1 = nenhum)
+char mapPop[3][40];
+// Os .565 sao big-endian, a mesma ordem do sprite de 16 bpp: copia direta. Se as cores
+// sairem trocadas no aparelho, troque para true.
+constexpr bool MAP_BYTES_SWAP = false;
+const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 64;  // 60 px: areas de toque sem sobrepor
+const int16_t MAP_TOP_H = 14, MAP_FOOT_Y = 200;
+static const FocusRect MAP_BTN_TARGETS[] = {
+    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+};
+
+// Le o arquivo uma vez: pontos, caixa e resumo. 1 = ok, 0 = erro ao abrir, -1 = cancelado.
+int mapLoad(const HistEntry& e) {
+    mapFile = SD.open(e.path);
+    if (!mapFile) return 0;
+    mapKind = e.kind;
+    bool geo = e.kind == LogKind::GeoTrack;
+    mapCols = history_default_cols(e.kind);
+    mapN = 0;
+    mapPartial = false;
+    int32_t minx = INT32_MAX, miny = INT32_MAX, maxx = INT32_MIN, maxy = INT32_MIN;
+    uint32_t rows = 0, lines = 0;
+    double dist = 0, prevLat = 0, prevLon = 0;
+    char firstT[12] = "--", lastT[12] = "--";
+    char buf[256];
+    LineReader r(mapFile);
+    while (r.next(buf, sizeof(buf))) {
+        if (histScanTick(++lines)) { mapFile.close(); return -1; }  // "sair"/LFT/RST
+        if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &mapCols); continue; }
+        if (buf[0] == '\0' || strncmp(buf, "utc,", 4) == 0 || strncmp(buf, "WigleWifi", 9) == 0) continue;
+        rows++;
+        double lat, lon;
+        if (!history_point(mapCols, buf, &lat, &lon)) continue;
+        if (mapN >= MAP_MAX_POINTS) { mapPartial = true; break; }
+        MapPoint& p = mapPts[mapN++];
+        map_px17(lon, lat, &p.x17, &p.y17);
+        p.off = r.lineStart;
+        int rs;
+        p.rssi = (!geo && wigle_rssi(buf, history_col(mapCols.rssi, history_extra(mapCols, buf)), &rs)) ? rs : 0;
+        if (p.x17 < minx) minx = p.x17;
+        if (p.x17 > maxx) maxx = p.x17;
+        if (p.y17 < miny) miny = p.y17;
+        if (p.y17 > maxy) maxy = p.y17;
+        if (geo) {
+            if (mapN > 1) dist += geo_distance_m(prevLat, prevLon, lat, lon);
+            prevLat = lat;
+            prevLon = lon;
+            char t[12];
+            if (csv_field(buf, 0, t, sizeof(t))) {
+                if (mapN == 1) strcpy(firstT, t);
+                strcpy(lastT, t);
+            }
+        }
+    }
+    if (geo) snprintf(mapSum, sizeof(mapSum), "%.2f KM  %s>%s", dist / 1000.0, firstT, lastT);
+    else snprintf(mapSum, sizeof(mapSum), "REDES %lu  COM POS %d", (unsigned long)rows, mapN);
+    if (mapN > 0) {
+        mapView.z = map_fit(minx, miny, maxx, maxy, MAP_FIT_W, MAP_FIT_H);
+        mapView.cx17 = minx + (maxx - minx) / 2;
+        mapView.cy17 = miny + (maxy - miny) / 2;
+    } else {
+        map_px17(-46.6333, -23.5505, &mapView.cx17, &mapView.cy17);  // centro de SP
+        mapView.z = MAP_ZMIN;
+    }
+    return 1;
+}
+
+// Quadrados do SD no sprite; quadrado ausente = preto com a grade da tela Geo.
+void mapDrawTiles() {
+    static TileBlit blits[9];
+    int n = map_blits(mapView, 320, 240, blits, 9);
+    uint8_t* fb = (uint8_t*)menuFb.getPointer();
+    char path[40];
+    for (int i = 0; i < n; i++) {
+        const TileBlit& b = blits[i];
+        File t;
+        if (b.tx >= 0 && b.ty >= 0) {
+            map_tile_path(path, sizeof(path), mapView.z, b.tx, b.ty);
+            t = SD.open(path);
+        }
+        if (!t) {
+            menuFb.fillRect(b.dx, b.dy, b.w, b.h, TFT_BLACK);
+            for (int gx = (b.dx + 31) / 32 * 32; gx < b.dx + b.w; gx += 32) menuFb.drawFastVLine(gx, b.dy, b.h, 0x0200);
+            for (int gy = (b.dy + 31) / 32 * 32; gy < b.dy + b.h; gy += 32) menuFb.drawFastHLine(b.dx, gy, b.w, 0x0200);
+            continue;
+        }
+        for (int r = 0; r < b.h; r++) {
+            uint8_t* dst = fb + ((uint32_t)(b.dy + r) * 320 + b.dx) * 2;
+            t.seek((uint32_t)(b.sy + r) * 512 + b.sx * 2);
+            if (t.read(dst, b.w * 2) != b.w * 2) memset(dst, 0, b.w * 2);
+            if (MAP_BYTES_SWAP)
+                for (int k = 0; k < b.w * 2; k += 2) { uint8_t c = dst[k]; dst[k] = dst[k + 1]; dst[k + 1] = c; }
+        }
+        t.close();
+        gpsPoll();
+    }
+}
+
+void mapButton(int16_t x, const char* label, uint16_t color) {
+    menuFb.fillRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
+    menuFb.drawRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
+    menuFb.setTextDatum(MC_DATUM);
+    menuFb.setTextColor(color);
+    menuFb.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
+}
+
+// Redes (quadrados 3x3 na cor do RSSI com borda preta; sem RSSI, ciano).
+void mapDrawNets(const MapPoint* p, int n) {
+    int16_t sx, sy;
+    for (int i = 0; i < n; i++)
+        if (map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &sx, &sy)) {
+            menuFb.fillRect(sx - 2, sy - 2, 5, 5, TFT_BLACK);  // borda: o verde nao some nas avenidas
+            menuFb.fillRect(sx - 1, sy - 1, 3, 3, p[i].rssi ? rssi_color(p[i].rssi) : TFT_CYAN);
+        }
+}
+
+// Quadro de informacao (mapPop[0..2]) ao lado do ponto (sx, sy), dentro da area do mapa.
+void mapDrawPopupAt(int16_t sx, int16_t sy) {
+    menuFb.setTextSize(1);
+    menuFb.drawCircle(sx, sy, 5, TFT_CYAN);
+    int nl = mapPop[2][0] ? 3 : 2;
+    int16_t w = 0;
+    for (int k = 0; k < nl; k++) { int16_t tw = strlen(mapPop[k]) * 6; if (tw > w) w = tw; }
+    w += 8;
+    int16_t h = nl * 10 + 6;
+    int16_t bx = sx + 9 + w <= 318 ? sx + 9 : sx - 9 - w;
+    if (bx < 2) bx = 2;
+    int16_t by = sy - h / 2;
+    if (by < MAP_TOP_H + 2) by = MAP_TOP_H + 2;
+    if (by > MAP_FOOT_Y - h - 2) by = MAP_FOOT_Y - h - 2;
+    menuFb.fillRect(bx, by, w, h, TFT_BLACK);
+    menuFb.drawRect(bx, by, w, h, TFT_CYAN);
+    menuFb.setTextDatum(TL_DATUM);
+    for (int k = 0; k < nl; k++) {
+        menuFb.setTextColor(k == 0 ? TFT_WHITE : TFT_CYAN);
+        menuFb.drawString(mapPop[k], bx + 4, by + 4 + k * 10);
+    }
+}
+
+void mapDrawCross() {
+    menuFb.drawFastHLine(157, 120, 7, TFT_YELLOW);
+    menuFb.drawFastVLine(160, 117, 7, TFT_YELLOW);
+}
+
+// Barra superior com o titulo e o badge do REC.
+void mapDrawTop(const char* title) {
+    menuFb.setTextSize(1);
+    menuFb.fillRect(0, 0, 320, MAP_TOP_H, TFT_BLACK);
+    menuFb.setTextDatum(TL_DATUM);
+    menuFb.setTextColor(0x07E0);
+    menuFb.drawString(title, 4, 3);
+    if (geoRec) {
+        menuFb.fillCircle(287, 6, 3, TFT_RED);
+        menuFb.setTextColor(TFT_RED);
+        menuFb.drawString("REC", 294, 3);
+    }
+}
+
+// Faixa do rodape: resumo a esquerda e o credito do mapa a direita (os botoes vem depois).
+void mapDrawFoot(const char* sum, bool credit) {
+    menuFb.setTextSize(1);
+    menuFb.fillRect(0, MAP_FOOT_Y, 320, 240 - MAP_FOOT_Y, TFT_BLACK);
+    menuFb.setTextDatum(TL_DATUM);
+    menuFb.setTextColor(0x03E0);
+    menuFb.drawString(sum, 4, 204);
+    if (credit) {
+        menuFb.setTextDatum(TR_DATUM);
+        menuFb.drawString("(c) OpenStreetMap", 316, 206);
+    }
+}
+
+// Monta o quadro da analise: quadrados, pontos, mira (cursor), barras e botoes; envia.
+void mapDrawFrame(const HistEntry& e, bool cursor) {
+    mapDrawTiles();
+    int16_t sx, sy;
+    if (mapKind == LogKind::GeoTrack) {
+        // Trajeto em magenta com borda escura (2 passadas): verde sumiria nas avenidas.
+        for (int pass = 0; pass < 2; pass++) {
+            bool havePrev = false;
+            int16_t px = 0, py = 0;
+            for (int i = 0; i < mapN; i++) {
+                bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
+                if (vis && havePrev) {
+                    if (pass == 0) {
+                        menuFb.drawLine(px - 1, py, sx - 1, sy, TFT_BLACK);
+                        menuFb.drawLine(px + 1, py, sx + 1, sy, TFT_BLACK);
+                        menuFb.drawLine(px, py - 1, sx, sy - 1, TFT_BLACK);
+                        menuFb.drawLine(px, py + 1, sx, sy + 1, TFT_BLACK);
+                    } else {
+                        menuFb.drawLine(px, py, sx, sy, TFT_MAGENTA);
+                    }
+                }
+                havePrev = vis;
+                px = sx;
+                py = sy;
+            }
+        }
+        if (mapN > 0) {
+            if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) {
+                menuFb.fillCircle(sx, sy, 4, TFT_BLACK);
+                menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
+            }
+            if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy)) {
+                menuFb.fillCircle(sx, sy, 4, TFT_BLACK);
+                menuFb.fillCircle(sx, sy, 3, TFT_RED);
+            }
+        }
+    } else {
+        mapDrawNets(mapPts, mapN);
+    }
+    if (mapPopup >= 0 && map_to_screen(mapView, mapPts[mapPopup].x17, mapPts[mapPopup].y17, 320, 240, &sx, &sy))
+        mapDrawPopupAt(sx, sy);
+    if (mapN == 0) {
+        menuFb.setTextDatum(MC_DATUM);
+        menuFb.setTextColor(TFT_YELLOW, TFT_BLACK);
+        menuFb.drawString("SEM PONTOS COM POSICAO", 160, 110);
+    }
+    if (cursor) mapDrawCross();
+    const char* name = strrchr(e.path, '/');
+    name = name ? name + 1 : e.path;
+    char line[64];
+    snprintf(line, sizeof(line), "MAPA // %.16s  %d PTS  Z%u%s", name, mapN, (unsigned)mapView.z,
+             mapPartial ? " PARCIAL" : "");
+    mapDrawTop(line);
+    mapDrawFoot(mapSum, true);
+    mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
+    mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
+    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    menuFb.pushSprite(0, 0);
+}
+
+void mapFree() {
+    if (mapFile) mapFile.close();
+    free(mapPts);
+    free(mapSx);
+    mapPts = nullptr;
+    mapSx = mapSy = nullptr;
+    mapN = 0;
+}
+
+// Ponto de p[0..n) mais proximo de (tx, ty) na vista atual, dentro do raio; -1 se nenhum.
+// Usa mapSx/mapSy (pelo menos n posicoes).
+int mapPick(const MapPoint* p, int n, int16_t tx, int16_t ty, int16_t radius) {
+    for (int i = 0; i < n; i++)
+        if (!map_to_screen(mapView, p[i].x17, p[i].y17, 320, 240, &mapSx[i], &mapSy[i]))
+            mapSx[i] = mapSy[i] = -20000;  // fora da vista: longe de qualquer toque
+    return map_nearest(mapSx, mapSy, n, tx, ty, radius);
+}
+
+// Le so a linha em 'off' de f e monta mapPop. Falso se a linha nao confere.
+bool mapReadPopup(File& f, uint32_t off, LogKind kind, const HistCols& cols) {
+    if (!f || !f.seek(off)) return false;
+    LineReader r(f, off);
+    char buf[256];
+    if (!r.next(buf, sizeof(buf))) return false;
+    mapPop[2][0] = '\0';
+    return kind == LogKind::GeoTrack ? map_popup_geo(buf, mapPop[0], mapPop[1], sizeof(mapPop[0]))
+                                     : map_popup_wigle(cols, buf, mapPop[0], mapPop[1], mapPop[2], sizeof(mapPop[0]));
+}
+
+// Quadro do ponto i da analise. -1 fecha o quadro.
+void mapOpenPopup(int i) {
+    mapPopup = (i >= 0 && mapReadPopup(mapFile, mapPts[i].off, mapKind, mapCols)) ? i : -1;
+}
+
+// ---- Entrada do mapa (analise e ao vivo): dedo e joystick ----
+// Dedo: arrastar move o mapa; toque vira Tap. Joystick: setas movem 1/4 da tela; MID (ao
+// soltar) = Center; MID segurado alterna mapa <-> botoes (nos botoes o joystick funciona como
+// nas outras telas e o MID vira Tap pelo latch); RST = Quit.
+struct MapIn { DragState drag; bool buttons = false; bool midPending = false; };
+enum class MapEv : uint8_t { None, Redraw, Pan, Tap, Center, Quit };
+
+// Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch.
+void mapInputStart() {
+    uint16_t x, y;
+    while (ft6336_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
+    tapLatch = TapLatch();
+}
+
+MapEv mapInput(MapIn& in, uint16_t* tx, uint16_t* ty) {
+    uint16_t x, y;
+    TouchSample ts = ft6336_sample(&x, &y);
+    if (ts != TouchSample::Error) {
+        DragOut o = drag_update(in.drag, ts == TouchSample::Down, x, y);
+        if (o.ev == DragEv::Move) { map_pan(mapView, o.dx, o.dy); return MapEv::Pan; }
+        if (o.ev == DragEv::Tap) { *tx = o.x; *ty = o.y; return MapEv::Tap; }
+    }
+    if (latch_take(tapLatch, tx, ty)) return MapEv::Tap;  // MID no modo botoes
+
+    JoyEvent je = joyPoll();
+    if (je == JoyEvent::Select) { in.midPending = true; je = JoyEvent::None; }
+    if (joy_hold(joyState, JOY_MID, millis(), MAP_HOLD_MS)) {
+        in.midPending = false;
+        in.buttons = !in.buttons;
+        joyUsed = true;
+        if (in.buttons && focusIdx < 0) focusIdx = 0;
+        return MapEv::Redraw;
+    }
+    if (in.midPending && joyState.stable != JOY_MID) { in.midPending = false; je = JoyEvent::Select; }
+    if (je == JoyEvent::None) return MapEv::None;
+    if (je == JoyEvent::Back) return MapEv::Quit;
+    if (in.buttons) { joyHandle(je, true); return MapEv::None; }
+    if (!joyUsed) { joyUsed = true; return MapEv::Redraw; }  // 1o uso: so mostra a mira
+    if (je == JoyEvent::Select) return MapEv::Center;
+    int16_t dx = je == JoyEvent::Left ? 80 : je == JoyEvent::Right ? -80 : 0;
+    int16_t dy = je == JoyEvent::Up ? 60 : je == JoyEvent::Down ? -60 : 0;
+    map_pan(mapView, dx, dy);
+    return MapEv::Pan;
+}
+
+// Toque na analise. true = sair.
+bool mapHandleTap(uint16_t x, uint16_t y) {
+    if (exit_hit(x, y)) return true;
+    if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
+    else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
+    else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) mapOpenPopup(mapPick(mapPts, mapN, x, y, MAP_TAP_RADIUS));
+    return false;
+}
+
+// Abre o mapa de um arquivo do Historico. Sem PSRAM (sem sprite ou sem memoria para os
+// pontos): o detalhe antigo, sem mapa. Entrada: veja mapInput.
+void runMapView(const HistEntry& e) {
+    if (menuFbReady) {
+        mapPts = (MapPoint*)ps_malloc(MAP_MAX_POINTS * sizeof(MapPoint));
+        mapSx = (int16_t*)ps_malloc(MAP_MAX_POINTS * 2 * sizeof(int16_t));
+        mapSy = mapSx ? mapSx + MAP_MAX_POINTS : nullptr;
+    }
+    if (!mapPts || !mapSx) { mapFree(); showHistoryDetail(e); return; }
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(0x07E0);
+    tft.drawString("LENDO...", 160, 120);
+    mapPopup = -1;
+    int st = mapLoad(e);
+    if (st == 0) {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("ERRO AO ABRIR O ARQUIVO", 160, 140);
+        mapFree();
+        waitExitTap();
+        return;
+    }
+    if (st < 0) { mapFree(); return; }
+
+    MapIn in;
+    focusSet(MAP_BTN_TARGETS, 3, 2, false);  // antes do quadro: o quadro cobre o cursor
+    mapInputStart();
+    bool dirty = true;
+    uint32_t lastDraw = 0;
+    while (true) {
+        gpsPoll();
+        geoRecTick();
+        uint16_t x, y;
+        MapEv ev = mapInput(in, &x, &y);
+        if (ev == MapEv::Quit) break;
+        if (ev == MapEv::Tap) {
+            if (mapHandleTap(x, y)) break;
+        } else if (ev == MapEv::Center) {
+            mapOpenPopup(mapPick(mapPts, mapN, 160, 120, 20));
+        } else if (ev == MapEv::Pan) {
+            mapPopup = -1;
+        }
+        if (ev != MapEv::None) dirty = true;
+        // Arrastando: redesenha no maximo a cada 80 ms; ao soltar, uma vez.
+        if (dirty && (!in.drag.dragging || millis() - lastDraw >= 80)) {
+            mapDrawFrame(e, joyUsed && !in.buttons);
+            if (in.buttons) focusDrawCursor(TFT_YELLOW);
+            lastDraw = millis();
+            dirty = false;
+        }
+        delay(10);
+    }
+    mapFree();
+}
+
+// ---------- Mapa ao vivo (Geo > MAPA): segue o GPS, trajeto e redes antigas no raio ----------
+constexpr int LIVE_MAX_OLD = 50000;
+constexpr int LIVE_TRAIL_MAX = 5000;
+constexpr double LIVE_OLD_RADIUS_M = 3000.0;
+constexpr double LIVE_RELOAD_M = 1500.0;
+constexpr double LIVE_ARROW_KMH = 3.0;
+const int16_t LIVE_REC_X = 124, LIVE_CTR_X = 184;
+static const FocusRect LIVE_TARGETS[] = {
+    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+};
+
+MapPoint* liveOld = nullptr;   // redes antigas no raio (PSRAM)
+int liveOldN = 0;
+bool liveOldPartial = false;
+bool liveOldLoaded = false;
+int32_t liveLoadX = 0, liveLoadY = 0;  // centro da ultima carga (zoom 17)
+int32_t* liveTrailBuf = nullptr;
+MapTrail liveTrail;
+bool liveFollow = true;
+bool livePopOn = false;        // quadro de informacao aberto, no ponto (livePopX, livePopY)
+int32_t livePopX = 0, livePopY = 0;
+
+// Wi-Fi ao vivo: so liga nesta tela. Varredura assincrona a cada LIVE_SCAN_MS.
+constexpr int LIVE_MAX_NETS = 2000;
+constexpr uint32_t LIVE_SCAN_MS = 5000;
+LiveNet* liveNets = nullptr;   // redes vistas agora (PSRAM)
+int liveNetsN = 0;
+bool liveNetsFull = false;
+bool liveScanning = false;
+uint32_t liveScanAt = 0;
+File wigFile;                  // /geo/wifi_*.csv, so com o REC ligado
+bool wigOpen = false;
+uint32_t wigFlushMs = 0;
+const char* wigErr = nullptr;
+
+void liveWifiStop() {
+    WiFi.scanDelete();
+    WiFi.mode(WIFI_OFF);
+    liveScanning = false;
+}
+
+void wigClose() {
+    if (wigOpen) {
+        wigFile.flush();
+        wigFile.close();
+    }
+    wigOpen = false;
+}
+
+bool wigOpenFile() {
+    if (!SD.exists(GEO_LOG_DIR)) SD.mkdir(GEO_LOG_DIR);
+    char p[48];
+    wigle_filename(p, sizeof(p), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                   gps.time.minute(), gps.time.second());
+    for (int k = 1; SD.exists(p) && k < 100; k++) {  // mesmo segundo: _1, _2...
+        wigle_filename(p, sizeof(p), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                       gps.time.minute(), gps.time.second());
+        size_t l = strlen(p) - 4;
+        snprintf(p + l, sizeof(p) - l, "_%d.csv", k);
+    }
+    wigFile = SD.open(p, FILE_WRITE);
+    if (!wigFile) return false;
+    wigFile.println(WIGLE_PRE_HEADER);
+    wigFile.println(WIGLE_COL_HEADER);
+    wigOpen = true;
+    wigFlushMs = millis();
+    return true;
+}
+
+// Dispara/colhe a varredura. Com fix, guarda as redes na posicao atual e, com o REC, grava
+// cada uma no WiGLE. true = chegou uma varredura (redesenhar).
+bool liveWifiTick(bool fix, int32_t gx, int32_t gy) {
+    if (wigOpen && !geoRec) wigClose();  // REC parou
+    if (!liveScanning) {
+        if (millis() - liveScanAt >= LIVE_SCAN_MS) {
+            WiFi.scanNetworks(true, true);  // assincrona, com as ocultas; ativa (como os apps WiGLE)
+            liveScanning = true;
+            liveScanAt = millis();
+        }
+        return false;
+    }
+    int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return false;
+    liveScanning = false;
+    if (n <= 0) { WiFi.scanDelete(); return false; }
+    bool dateOk = gps.date.isValid() && gps.date.year() >= 2020;
+    bool log = fix && dateOk && geoRec && !wigErr;
+    if (log && !wigOpen && !wigOpenFile()) { wigErr = "ERRO WIFI LOG"; log = false; }
+    char t[24], line[192];
+    if (log) wigle_time(t, sizeof(t), gps.date.year(), gps.date.month(), gps.date.day(), gps.time.hour(),
+                        gps.time.minute(), gps.time.second());
+    for (int i = 0; fix && i < n; i++) {
+        const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(i);
+        if (!ap) continue;
+        const char* ssid = (const char*)ap->ssid;
+        if (live_upsert(liveNets, &liveNetsN, LIVE_MAX_NETS, ap->bssid, ssid, ap->rssi, ap->primary,
+                        (uint8_t)ap->authmode, gx, gy) < 0)
+            liveNetsFull = true;
+        if (log) {
+            wigle_line(line, sizeof(line), ap->bssid, ssid, (uint8_t)ap->authmode, t, ap->primary, ap->rssi,
+                       gps.location.lat(), gps.location.lng(), gps.altitude.meters(), gps.hdop.hdop() * 5.0);
+            if (wigFile.println(line) == 0) { wigErr = "ERRO WIFI LOG"; wigClose(); log = false; }
+        }
+    }
+    if (wigOpen && millis() - wigFlushMs >= GEO_LOG_FLUSH_MS) {
+        wigFile.flush();
+        wigFlushMs = millis();
+    }
+    WiFi.scanDelete();
+    return fix;
+}
+
+// Rede ao vivo mais proxima de (x, y); -1 se nenhuma. Usa mapSx/mapSy.
+int liveNetPick(int16_t x, int16_t y, int16_t radius) {
+    for (int i = 0; i < liveNetsN; i++)
+        if (!map_to_screen(mapView, liveNets[i].x17, liveNets[i].y17, 320, 240, &mapSx[i], &mapSy[i]))
+            mapSx[i] = mapSy[i] = -20000;
+    return map_nearest(mapSx, mapSy, liveNetsN, x, y, radius);
+}
+
+void liveExit() {
+    liveWifiStop();
+    wigClose();
+    free(liveNets);
+    liveNets = nullptr;
+    liveNetsN = 0;
+    liveNetsFull = false;
+    free(liveOld);
+    free(liveTrailBuf);
+    free(mapSx);
+    liveOld = nullptr;
+    liveTrailBuf = nullptr;
+    mapSx = mapSy = nullptr;
+    liveOldN = 0;
+    liveTrail = MapTrail();
+    livePopOn = false;
+}
+
+void liveProgress(int k, int total) {
+    tft.fillRect(60, 100, 200, 36, TFT_BLACK);
+    tft.drawRect(60, 100, 200, 36, 0x07E0);
+    tft.setTextSize(1);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(0x07E0);
+    char line[32];
+    snprintf(line, sizeof(line), "REDES ANTIGAS %d/%d", k, total);
+    tft.drawString(line, 160, 106);
+    if (total > 0) tft.fillRect(66, 122, 188 * k / total, 8, 0x07E0);
+}
+
+// Le os arquivos WiGLE do Historico e guarda as redes num quadrado de LIVE_OLD_RADIUS_M em
+// volta de (cx, cy). Falso = cancelado pelo "sair"/LFT/RST. So gpsPoll (o REC pausa).
+bool liveLoadOld(int32_t cx, int32_t cy, double lat) {
+    liveOldN = 0;
+    liveOldPartial = false;
+    livePopOn = false;
+    int32_t r = map_radius_px17(lat, LIVE_OLD_RADIUS_M);
+    int total = 0, k = 0;
+    for (int i = 0; i < histCount; i++) if (histList[i].kind == LogKind::Wigle) total++;
+    char buf[256];
+    for (int i = 0; i < histCount && !liveOldPartial; i++) {
+        if (histList[i].kind != LogKind::Wigle) continue;
+        liveProgress(k++, total);
+        File f = SD.open(histList[i].path);
+        if (!f) continue;
+        HistCols c = history_default_cols(LogKind::Wigle);
+        LineReader rd(f);
+        uint32_t lines = 0;
+        while (rd.next(buf, sizeof(buf))) {
+            if (histScanTick(++lines)) { f.close(); return false; }
+            if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &c); continue; }
+            double la, lo;
+            if (!history_point(c, buf, &la, &lo)) continue;
+            int32_t x, y;
+            map_px17(lo, la, &x, &y);
+            if (abs(x - cx) > r || abs(y - cy) > r) continue;
+            if (liveOldN >= LIVE_MAX_OLD) { liveOldPartial = true; break; }
+            MapPoint& p = liveOld[liveOldN++];
+            p.x17 = x;
+            p.y17 = y;
+            p.off = rd.lineStart;
+            p.file = (uint8_t)i;
+            int rs;
+            p.rssi = wigle_rssi(buf, history_col(c.rssi, history_extra(c, buf)), &rs) ? rs : 0;
+        }
+        f.close();
+    }
+    liveLoadX = cx;
+    liveLoadY = cy;
+    liveOldLoaded = true;
+    return true;
+}
+
+// Quadro de uma rede antiga: reabre o arquivo dela, le as colunas do cabecalho e a linha.
+void liveOldPopup(int i) {
+    livePopOn = false;
+    if (i < 0) return;
+    const MapPoint& p = liveOld[i];
+    File f = SD.open(histList[p.file].path);
+    if (!f) return;
+    HistCols c = history_default_cols(LogKind::Wigle);
+    {
+        LineReader rd(f);
+        char buf[160];
+        for (int k = 0; k < 4 && rd.next(buf, sizeof(buf)); k++)
+            if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &c); break; }
+    }
+    if (mapReadPopup(f, p.off, LogKind::Wigle, c)) {
+        livePopOn = true;
+        livePopX = p.x17;
+        livePopY = p.y17;
+    }
+    f.close();
+}
+
+// Ponto tocado em (x, y): primeiro as redes ao vivo (da memoria), depois as antigas
+// (do arquivo). Sem ponto: fecha o quadro.
+void livePick(int16_t x, int16_t y, int16_t radius) {
+    int i = liveNetPick(x, y, radius);
+    if (i >= 0) {
+        const LiveNet& r = liveNets[i];
+        snprintf(mapPop[0], sizeof(mapPop[0]), "%s", r.ssid[0] ? r.ssid : "(oculta)");
+        snprintf(mapPop[1], sizeof(mapPop[1]), "%d dBm  CH %u  AO VIVO", r.rssi, (unsigned)r.ch);
+        snprintf(mapPop[2], sizeof(mapPop[2]), "%02X:%02X:%02X:%02X:%02X:%02X", r.mac[0], r.mac[1], r.mac[2],
+                 r.mac[3], r.mac[4], r.mac[5]);
+        livePopOn = true;
+        livePopX = r.x17;
+        livePopY = r.y17;
+        return;
+    }
+    liveOldPopup(mapPick(liveOld, liveOldN, x, y, radius));
+}
+
+void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
+    mapDrawTiles();
+    int16_t sx, sy, px = 0, py = 0;
+    bool havePrev = false;
+    for (int i = 0; i < liveTrail.n; i++) {  // trajeto do REC
+        int32_t x, y;
+        liveTrail.get(i, &x, &y);
+        bool vis = map_to_screen(mapView, x, y, 320, 240, &sx, &sy);
+        if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0xF800);
+        havePrev = vis;
+        px = sx;
+        py = sy;
+    }
+    mapDrawNets(liveOld, liveOldN);
+    for (int i = 0; i < liveNetsN; i++)  // ao vivo: contorno branco por cima das antigas
+        if (map_to_screen(mapView, liveNets[i].x17, liveNets[i].y17, 320, 240, &sx, &sy)) {
+            menuFb.fillRect(sx - 2, sy - 2, 5, 5, rssi_color(liveNets[i].rssi));
+            menuFb.drawRect(sx - 2, sy - 2, 5, 5, TFT_WHITE);
+        }
+    if (fix && map_to_screen(mapView, gx, gy, 320, 240, &sx, &sy)) {  // posicao
+        if (gps.speed.isValid() && gps.speed.kmph() > LIVE_ARROW_KMH) {
+            int16_t xs[3], ys[3];
+            map_arrow(sx, sy, gps.course.deg(), 10, xs, ys);
+            menuFb.fillTriangle(xs[0], ys[0], xs[1], ys[1], xs[2], ys[2], TFT_YELLOW);
+            menuFb.drawTriangle(xs[0], ys[0], xs[1], ys[1], xs[2], ys[2], TFT_BLACK);
+        } else {
+            menuFb.fillCircle(sx, sy, 4, TFT_YELLOW);
+            menuFb.drawCircle(sx, sy, 5, TFT_BLACK);
+        }
+    }
+    if (livePopOn && map_to_screen(mapView, livePopX, livePopY, 320, 240, &sx, &sy)) mapDrawPopupAt(sx, sy);
+    if (cursor) mapDrawCross();
+    char line[64];
+    snprintf(line, sizeof(line), "AO VIVO Z%u %d+%d REDES%s%s", (unsigned)mapView.z, liveOldN, liveNetsN,
+             fix ? "" : " SEM FIX", liveOldPartial || liveNetsFull ? " PARCIAL" : "");
+    mapDrawTop(line);
+    if (geoErr) snprintf(line, sizeof(line), "REC: %s", geoErr);
+    else if (wigErr) snprintf(line, sizeof(line), "%s", wigErr);
+    else if (gps.location.isValid()) snprintf(line, sizeof(line), "%.5f %.5f", gps.location.lat(), gps.location.lng());
+    else snprintf(line, sizeof(line), "--");
+    mapDrawFoot(line, true);
+    mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
+    mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
+    if (geoRec) mapButton(LIVE_REC_X, "PARAR", TFT_RED);
+    else mapButton(LIVE_REC_X, "REC", 0x07E0);
+    mapButton(LIVE_CTR_X, "CENTRO", liveFollow ? 0x0200 : TFT_CYAN);
+    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    menuFb.pushSprite(0, 0);
+}
+
+// Geo > MAPA. Abre no zoom 16 seguindo o GPS. Arrastar solta o "seguir"; CENTRO volta.
+// Entrada como na analise (mapInput). Sai sempre por liveExit().
+void runLiveMap() {
+    if (menuFbReady) {
+        liveOld = (MapPoint*)ps_malloc(LIVE_MAX_OLD * sizeof(MapPoint));
+        liveTrailBuf = (int32_t*)ps_malloc(2 * LIVE_TRAIL_MAX * sizeof(int32_t));
+        mapSx = (int16_t*)ps_malloc(2 * LIVE_MAX_OLD * sizeof(int16_t));
+        mapSy = mapSx ? mapSx + LIVE_MAX_OLD : nullptr;
+        liveNets = (LiveNet*)ps_malloc(LIVE_MAX_NETS * sizeof(LiveNet));
+    }
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(MC_DATUM);
+    if (!liveOld || !liveTrailBuf || !mapSx || !liveNets) {
+        liveExit();
+        tft.setTextColor(TFT_RED);
+        tft.drawString("SEM MEMORIA PARA O MAPA", 160, 120);
+        waitExitTap();
+        return;
+    }
+    tft.setTextColor(0x07E0);
+    tft.drawString("PROCURANDO VARREDURAS NO SD...", 160, 120);
+    scanHistory();
+    liveTrail.xy = liveTrailBuf;
+    liveTrail.cap = LIVE_TRAIL_MAX;
+    liveOldLoaded = false;
+    liveFollow = true;
+    livePopOn = false;
+    mapView.z = 16;
+    if (gps.location.isValid()) map_px17(gps.location.lng(), gps.location.lat(), &mapView.cx17, &mapView.cy17);
+    else map_px17(-46.6333, -23.5505, &mapView.cx17, &mapView.cy17);  // centro de SP
+
+    liveNetsN = 0;
+    liveNetsFull = false;
+    wigErr = nullptr;
+    WiFi.mode(WIFI_STA);  // so escuta/varre: nao conecta a nada
+    WiFi.disconnect();
+    liveScanAt = millis() - LIVE_SCAN_MS;  // 1a varredura ja
+
+    MapIn in;
+    focusSet(LIVE_TARGETS, 5, 4, false);
+    mapInputStart();
+    bool dirty = true, lastFix = false;
+    uint32_t lastDraw = 0, lastSec = 0;
+    int32_t gx = 0, gy = 0, lastSx = INT32_MIN, lastSy = INT32_MIN;
+    while (true) {
+        gpsPoll();
+        geoRecTick();
+        bool fix = gpsCurrentState() == GpsState::Fix;
+        if (fix != lastFix) { lastFix = fix; dirty = true; }
+        if (fix) {
+            map_px17(gps.location.lng(), gps.location.lat(), &gx, &gy);
+            int32_t rl = map_radius_px17(gps.location.lat(), LIVE_RELOAD_M);
+            if (!liveOldLoaded || abs(gx - liveLoadX) > rl || abs(gy - liveLoadY) > rl) {
+                if (!liveLoadOld(gx, gy, gps.location.lat())) break;  // cancelado
+                dirty = true;
+            }
+            if (millis() - lastSec >= 1000) {
+                lastSec = millis();
+                if (wigErr) dirty = true;
+                if (geoRec) liveTrail.push(gx, gy);
+                if (liveFollow) { mapView.cx17 = gx; mapView.cy17 = gy; }
+                int s = 17 - mapView.z;
+                if ((gx >> s) != lastSx || (gy >> s) != lastSy) { lastSx = gx >> s; lastSy = gy >> s; dirty = true; }
+            }
+        }
+
+        if (liveWifiTick(fix, gx, gy)) dirty = true;
+
+        uint16_t x, y;
+        MapEv ev = mapInput(in, &x, &y);
+        if (ev == MapEv::Quit) break;
+        if (ev == MapEv::Tap) {
+            if (exit_hit(x, y)) break;
+            if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
+            else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
+            else if (rect_hit(x, y, LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (geoRec) geoRecStop();
+                else geoRecStart();
+            } else if (rect_hit(x, y, LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                liveFollow = true;
+                if (fix) { mapView.cx17 = gx; mapView.cy17 = gy; }
+            } else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) {
+                livePick(x, y, MAP_TAP_RADIUS);
+            }
+        } else if (ev == MapEv::Center) {
+            livePick(160, 120, 20);
+        } else if (ev == MapEv::Pan) {
+            liveFollow = false;
+            livePopOn = false;
+        }
+        if (ev != MapEv::None) dirty = true;
+        if (dirty && (!in.drag.dragging || millis() - lastDraw >= 80)) {
+            liveDrawFrame(joyUsed && !in.buttons, fix, gx, gy);
+            if (in.buttons) focusDrawCursor(TFT_YELLOW);
+            lastDraw = millis();
+            dirty = false;
+        }
+        delay(10);
+    }
+    liveExit();
+}
+
 void runHistoryApp() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
@@ -1025,7 +1886,7 @@ void runHistoryApp() {
             } else if (y >= HIST_LIST_Y && y < HIST_LIST_Y + HIST_ROWS * HIST_ROW_H) {
                 int idx = histTop + (y - HIST_LIST_Y) / HIST_ROW_H;
                 if (idx < histCount) {
-                    showHistoryDetail(histList[idx]);
+                    runMapView(histList[idx]);
                     drawHistoryList();
                     tapLatch = TapLatch();
                 }
@@ -1143,6 +2004,12 @@ void rvDraw(const HistEntry* e, int status) {
     }
     if (rvWigleCount() > 1) drawButton(RV_SWAP_X, "TROCA", TFT_CYAN);
     launcher_exit_draw(drawExitButton);
+
+    static FocusRect rvTargets[2];
+    int n = 0;
+    if (rvWigleCount() > 1) rvTargets[n++] = {RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    rvTargets[n++] = EXIT_TARGET[0];
+    focusSet(rvTargets, n, n - 1, false);
 }
 
 void runRuViewApp() {

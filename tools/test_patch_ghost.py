@@ -84,6 +84,8 @@ class PatchGhostTest(unittest.TestCase):
         main_c = read(self.root, "main/main.c")
         self.assertIn('#include "cyberdeck/cyberdeck_exit.h"', main_c)
         self.assertIn("void app_main(void) {\n    cyberdeck_exit_button_task_start();", main_c)
+        # o Ghost nao aciona o RST do FT6336: o pulso vem logo depois, antes do init da tela
+        self.assertRegex(main_c, r"cyberdeck_exit_button_task_start\(\);[^\n]*\n    cyberdeck_touch_reset\(\);")
         disp = read(self.root, "main/managers/display_manager.c")
         self.assertIn('#include "../cyberdeck/cyberdeck_exit.h"', disp)
         self.assertIn(
@@ -164,6 +166,39 @@ class BridgeSourceTest(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertGreaterEqual(int(m.group(1)), 4096)  # esp_ota_set_boot_partition + esp_restart
         self.assertGreaterEqual(int(m.group(2)), 5)
+
+
+class TouchResetSourceTest(unittest.TestCase):
+    """O pulso de RST do touch usa o mesmo pino do launcher e termina em nivel alto."""
+
+    def test_touch_reset_pulses_rst_pin(self):
+        with open(os.path.join(PROJ, "firmwares", "ghost", "cyberdeck_exit.cpp"), encoding="utf-8") as f:
+            src = f.read()
+        with open(os.path.join(PROJ, "include", "pinout_config.h"), encoding="utf-8") as f:
+            rst = int(re.search(r"#define PIN_TOUCH_RST\s+(\d+)", f.read()).group(1))
+        m = re.search(r"#define CYBERDECK_TOUCH_RST_PIN\s+(\d+)", src)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), rst)
+        start = src.index('extern "C" void cyberdeck_touch_reset(void)')
+        body = src[start:src.index("\n}\n", start)]
+        low = body.index("gpio_set_level((gpio_num_t)CYBERDECK_TOUCH_RST_PIN, 0)")
+        high = body.index("gpio_set_level((gpio_num_t)CYBERDECK_TOUCH_RST_PIN, 1)")
+        self.assertLess(low, high)
+
+
+class BuildScriptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(PROJ, "tools", "build_ghost.sh"), encoding="utf-8") as f:
+            cls.sh = f.read()
+
+    def test_stale_bridge_removed_before_patch(self):
+        rm = self.sh.index('rm -rf "$DIR/main/cyberdeck"')
+        self.assertLess(rm, self.sh.index("patch_ghost.py"))
+
+    def test_fetch_only_when_commit_missing(self):
+        self.assertIn('cat-file -e "$GHOST_COMMIT^{commit}"', self.sh)
+        self.assertNotIn("fetch --depth 1", self.sh)
 
 
 if __name__ == "__main__":

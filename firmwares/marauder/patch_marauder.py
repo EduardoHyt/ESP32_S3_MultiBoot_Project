@@ -7,6 +7,8 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
   no mesmo padrao que o proprio Marauder usa para a Waveshare C5 3.5.
 - ft6336.h e loop() do .ino: "sair" por toque longo no canto inferior direito e por botao fisico
   (GPIO 4), via launcher_exit.h / cyberdeck_exit.h.
+- SDInterface.cpp: desliga a atualizacao pelo SD (runUpdate). Ela grava na particao OTA
+  seguinte a do Marauder (app3 -> app4), que nao e dele; atualize pelo PC (flash_firmwares.py).
 - Copia exit_logic.h, launcher_exit.h e cyberdeck_exit.h para o sketch.
 Idempotente: rodar de novo nao duplica nada.
 """
@@ -104,6 +106,25 @@ INO_INCLUDE_NEW = '#include "configs.h"\n#include "cyberdeck_exit.h"\n'
 INO_LOOP_OLD = "void loop()\n{\n  currentTime = millis();"
 INO_LOOP_NEW = "void loop()\n{\n  CYBERDECK_EXIT_BUTTON();\n  currentTime = millis();"
 
+# SDInterface::runUpdate: sai antes de abrir o .bin (o menu cai em "update falhou", que tem voltar).
+SD_UPDATE_OLD = "void SDInterface::runUpdate(String file_name) {\n"
+SD_UPDATE_NEW = SD_UPDATE_OLD + """  #ifdef MARAUDER_CYBERDECK
+    // Cyber-Deck (multi-boot): o update do Marauder grava na particao OTA seguinte (app4),
+    // que nao e dele. Atualize pelo PC (tools/flash_firmwares.py).
+    Serial.println(F("Update pelo SD desativado no Cyber-Deck: use o PC"));
+    #ifdef HAS_SCREEN
+      display_obj.tft.setTextWrap(false);
+      display_obj.tft.setFreeFont(NULL);
+      display_obj.tft.setCursor(0, TFT_HEIGHT / 3);
+      display_obj.tft.setTextSize(1);
+      display_obj.tft.setTextColor(TFT_YELLOW);
+      display_obj.tft.println("Update pelo SD desativado.");
+      display_obj.tft.println("Atualize pelo PC.");
+    #endif
+    return;
+  #endif
+"""
+
 
 def patch_file(path, edits):
     s = io.open(path, encoding="utf-8").read()
@@ -143,6 +164,7 @@ def main():
                 raise SystemExit("trecho nao encontrado em esp32_marauder.ino: %r" % old[:60])
             ino = ino.replace(old, new, 1)
         io.open(ino_path, "w", encoding="utf-8", newline="\n").write(ino)
+    patch_file(os.path.join(sketch, "SDInterface.cpp"), [(SD_UPDATE_OLD, SD_UPDATE_NEW, False)])
     for name in ("exit_logic.h", "launcher_exit.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyberdeck_exit.h"), sketch)

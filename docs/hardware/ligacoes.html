@@ -284,7 +284,27 @@ a { color: var(--accent); }
           <tr><td>Outro lado</td><td><span class="k-gnd mono">GND</span></td></tr>
         </tbody>
       </table>
-      <p class="note">Qualquer botão de pressão normalmente aberto serve. O toque longo no canto inferior direito da tela continua funcionando como reserva.</p>
+      <p class="note">Qualquer botão de pressão normalmente aberto serve. O toque longo no canto inferior direito da tela continua funcionando como reserva. O RST do joystick pode ficar em paralelo com este botão.</p>
+    </article>
+
+    <article class="mod">
+      <h3>Joystick 5D JY50 (5 direções + RST + SET)</h3>
+      <span class="sub">Navega no launcher: setas movem o cursor, o centro (MID) abre, o RST volta. Só chaves, sem componentes: não precisa de alimentação.</span>
+      <table>
+        <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
+        <tbody>
+          <tr><td>COM</td><td><span class="k-gnd mono">GND</span> (<b>nunca</b> no 5V nem no 3V3)</td></tr>
+          <tr><td>UP (cima)</td><td><span class="gpio k-cs">GPIO 40</span></td></tr>
+          <tr><td>DWN (baixo)</td><td><span class="gpio k-cs">GPIO 41</span></td></tr>
+          <tr><td>LFT (esquerda)</td><td><span class="gpio k-cs">GPIO 42</span></td></tr>
+          <tr><td>RHT (direita)</td><td><span class="gpio k-cs">GPIO 47</span></td></tr>
+          <tr><td>MID (centro)</td><td><span class="gpio k-cs">GPIO 48</span></td></tr>
+          <tr><td>RST</td><td><span class="gpio k-cs">GPIO 4</span> (o mesmo do botão "sair": no launcher volta; nos firmwares, segurar ~1 s sai)</td></tr>
+          <tr><td>SET</td><td>sem ligação</td></tr>
+        </tbody>
+      </table>
+      <p class="note"><b>COM no GND:</b> o launcher liga o pull-up interno de cada pino e lê o botão apertado como nível baixo. Com o COM no VCC, nenhum botão funciona; com o COM no 5V, o pino recebe 5 V e pode queimar (o ESP32-S3 é 3,3 V). A tensão "2 a 9 V" do anúncio não vale aqui: o módulo não é alimentado.</p>
+      <p class="note">Se o módulo ficar girado na caixa (cima virar esquerda), troque os números em <span class="mono">include/pinout_config.h</span> em vez de cruzar fios. Na DevKitC-1 v1.0 o GPIO 48 também vai ao LED RGB da placa: apertar o centro pode piscar o LED, sem dano.</p>
     </article>
 
     <article class="mod">
@@ -341,7 +361,7 @@ a { color: var(--accent); }
 // Header da DevKitC-1 (J1 à esquerda, J3 à direita), de cima para baixo.
 const L = [
   ["3V3","v33","alimentação 3,3 V dos módulos"],["3V3","v33",""],["RST","free","botão reset"],
-  ["GPIO 4","cs","botão sair (para GND)"],["GPIO 5","cs","CS do MicroSD"],["GPIO 6","cs","CSN do CC1101"],["GPIO 7","cs","CSN do NRF24"],
+  ["GPIO 4","cs","botão sair / RST do joystick"],["GPIO 5","cs","CS do MicroSD"],["GPIO 6","cs","CSN do CC1101"],["GPIO 7","cs","CSN do NRF24"],
   ["GPIO 15","cs","CE do NRF24"],["GPIO 16","cs","GDO0 do CC1101"],["GPIO 17","i2c","CTP_INT (touch)"],
   ["GPIO 18","i2c","SCL: CTP_SCL + PN532"],["GPIO 8","i2c","SDA: CTP_SDA + PN532"],["GPIO 3","free","pino de boot, não usar"],
   ["GPIO 46","free","pino de boot, não usar"],["GPIO 9","cs","DC da tela"],["GPIO 10","cs","CS da tela"],
@@ -350,10 +370,10 @@ const L = [
 ];
 const R = [
   ["GND","gnd","terra comum"],["GPIO 43","gps","TX → RX do GPS"],["GPIO 44","gps","RX ← TX do GPS"],
-  ["GPIO 1","free","livre (era ADC de bateria)"],["GPIO 2","i2c","CTP_RST (touch)"],["GPIO 42","free",""],["GPIO 41","free",""],
-  ["GPIO 40","free",""],["GPIO 39","ir","receptor IR"],["GPIO 38","ir","emissor IR"],["GPIO 37","free","PSRAM, não usar"],
+  ["GPIO 1","free","livre (era ADC de bateria)"],["GPIO 2","i2c","CTP_RST (touch)"],["GPIO 42","cs","joystick LFT"],["GPIO 41","cs","joystick DWN"],
+  ["GPIO 40","cs","joystick UP"],["GPIO 39","ir","receptor IR"],["GPIO 38","ir","emissor IR"],["GPIO 37","free","PSRAM, não usar"],
   ["GPIO 36","free","PSRAM, não usar"],["GPIO 35","free","PSRAM, não usar"],["GPIO 0","free","botão BOOT"],
-  ["GPIO 45","free","pino de boot, não usar"],["GPIO 48","free","LED RGB da placa"],["GPIO 47","free",""],
+  ["GPIO 45","free","pino de boot, não usar"],["GPIO 48","cs","joystick MID (LED RGB)"],["GPIO 47","cs","joystick RHT"],
   ["GPIO 21","cs","LED (luz de fundo) da tela"],["GPIO 20","free","USB nativo (D+)"],["GPIO 19","free","USB nativo (D−)"],
   ["GND","gnd",""],["GND","gnd",""]
 ];

@@ -60,3 +60,40 @@ inline bool latch_take(TapLatch& l, uint16_t* x, uint16_t* y) {
     *y = l.y;
     return true;
 }
+
+// ---------- Arraste (mapa) ----------
+// Toque que nao se afasta mais de MAP_DRAG_PX do aperto vira Tap ao soltar (na posicao do
+// aperto). Passou disso, vira arraste: Move com o deslocamento desde a ultima leitura (o 1o
+// conta desde o aperto) e nada ao soltar.
+constexpr int16_t MAP_DRAG_PX = 6;
+struct DragState { bool down = false; bool dragging = false; uint16_t x0 = 0, y0 = 0, lx = 0, ly = 0; };
+enum class DragEv { None, Tap, Move };
+struct DragOut { DragEv ev = DragEv::None; int16_t dx = 0, dy = 0; uint16_t x = 0, y = 0; };
+
+inline DragOut drag_update(DragState& s, bool down, uint16_t x, uint16_t y) {
+    DragOut o;
+    if (!down) {
+        if (s.down && !s.dragging) { o.ev = DragEv::Tap; o.x = s.x0; o.y = s.y0; }
+        s.down = false;
+        s.dragging = false;
+        return o;
+    }
+    if (!s.down) {
+        s.down = true;
+        s.dragging = false;
+        s.x0 = s.lx = x;
+        s.y0 = s.ly = y;
+        return o;
+    }
+    int16_t dx = (int16_t)(x - s.lx), dy = (int16_t)(y - s.ly);
+    if (!s.dragging) {
+        int16_t ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+        if (ax <= MAP_DRAG_PX && ay <= MAP_DRAG_PX) return o;
+        s.dragging = true;
+    }
+    s.lx = x;
+    s.ly = y;
+    if (dx == 0 && dy == 0) return o;
+    o.ev = DragEv::Move; o.dx = dx; o.dy = dy; o.x = x; o.y = y;
+    return o;
+}
