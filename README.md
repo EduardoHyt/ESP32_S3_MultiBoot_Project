@@ -73,6 +73,23 @@ python tools/flash_firmwares.py --port COM5 --marauder marauder.bin --dry-run   
 ```
 O script lê os endereços do `partitions.csv` (`app1` Bruce, `app2` Ghost, `app3` Marauder), recusa imagem de outro chip ou maior que a partição e aceita imagem "merged" (extrai só o app). Atenção: cada firmware precisa ter sido compilado para ESP32-S3 com a pinagem deste projeto.
 
+## Mapa offline (Grande SP)
+
+O GeoMap vai desenhar as ruas por baixo dos pontos. O desenho do mapa no aparelho é a fase 2 do spec `docs/superpowers/specs/2026-12-04-mapa-offline-design.md`. O mapa é gerado uma vez no PC e copiado para o SD:
+
+1. **Baixe o recorte da Grande SP**:
+   - Baixe o `pmtiles` oficial: https://github.com/protomaps/go-pmtiles/releases.
+   - Rode `pmtiles extract https://build.protomaps.com/AAAAMMDD.pmtiles C:\mapa\grande_sp.pmtiles --bbox=-47.21,-24.06,-46.18,-23.18 --maxzoom=15`.
+   - São ~133 MB.
+2. **Instale as dependências do gerador**, uma vez: `python -m venv tools/mapa/.venv` e `tools/mapa/.venv/Scripts/python -m pip install -r tools/mapa/requirements.txt`.
+3. **Gere o mapa**: `tools/mapa/.venv/Scripts/python tools/mapa/gerar_mapa.py --entrada C:/mapa/grande_sp.pmtiles --saida C:/mapa/saida`.
+   - O resultado são 176.586 arquivos `.565` (256x256, RGB565), ~23 GB.
+   - Se parar no meio, rode de novo: continua de onde estava.
+4. **Copie para o SD**: `robocopy C:\mapa\saida\mapa E:\mapa /E /MT:8`, trocando `E:` pela letra do cartão.
+   - O cartão precisa estar em **FAT32**: o de 64 GB vem em exFAT e precisa ser formatado com o GUIFormat.
+
+Dados do mapa © OpenStreetMap (licença ODbL), via Protomaps.
+
 ## Testes
 ```bash
 pio test -e native     # lógica de touch, sair, GPS, gravação, histórico e rádios (precisa de gcc no PC)
