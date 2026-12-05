@@ -18,6 +18,8 @@
 #include "ruview_logic.h"
 #include "joystick_logic.h"
 #include "sd_info.h"
+#include "line_reader.h"
+#include "map_logic.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -803,36 +805,9 @@ int histCount = 0;
 int histTop = 0;
 bool histTruncated = false;  // havia mais arquivos que HIST_MAX
 
-// Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD).
-// Linhas maiores que o buffer de saida sao cortadas e o resto e descartado.
-struct LineReader {
-    File& f;
-    uint8_t buf[512];
-    int pos = 0;
-    int len = 0;
-    explicit LineReader(File& file) : f(file) {}
-    bool next(char* out, size_t n) {
-        size_t used = 0;
-        bool gotAny = false;
-        while (true) {
-            if (pos >= len) {
-                len = f.read(buf, sizeof(buf));
-                pos = 0;
-                if (len <= 0) {
-                    len = 0;
-                    out[used] = '\0';
-                    return gotAny;
-                }
-            }
-            char c = (char)buf[pos++];
-            gotAny = true;
-            if (c == '\n') break;
-            if (c != '\r' && used + 1 < n) out[used++] = c;
-        }
-        out[used] = '\0';
-        return true;
-    }
-};
+// Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD); guarda a
+// posicao da linha (lineStart) para o mapa reabrir so a linha de um ponto.
+using LineReader = LineReaderT<File>;
 
 void histConsider(File& f) {
     const char* path = f.path();
@@ -1076,6 +1051,224 @@ void showHistoryDetail(const HistEntry& e) {
     waitExitTap();
 }
 
+// ---------- Mapa na analise: quadrados do SD (/mapa) com os pontos por cima ----------
+// Os pontos ficam numa lista na PSRAM (alocada ao abrir, liberada ao sair), em pixels do
+// zoom 17 com a posicao da linha no arquivo. Cada quadro e montado no menuFb e enviado.
+
+struct MapPoint { int32_t x17, y17; uint32_t off; int8_t rssi; uint8_t pad[3]; };  // 16 bytes
+MapPoint* mapPts = nullptr;
+int mapN = 0;
+bool mapPartial = false;
+MapView mapView;
+LogKind mapKind = LogKind::None;
+HistCols mapCols;
+File mapFile;            // aberto enquanto o mapa esta na tela (o toque num ponto le a linha)
+char mapSum[48];         // resumo do rodape
+// Os .565 sao big-endian, a mesma ordem do sprite de 16 bpp: copia direta. Se as cores
+// sairem trocadas no aparelho, troque para true.
+constexpr bool MAP_BYTES_SWAP = false;
+const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 52;
+const int16_t MAP_TOP_H = 14, MAP_FOOT_Y = 200;
+static const FocusRect MAP_BTN_TARGETS[] = {
+    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+};
+
+// Le o arquivo uma vez: pontos, caixa e resumo. 1 = ok, 0 = erro ao abrir, -1 = cancelado.
+int mapLoad(const HistEntry& e) {
+    mapFile = SD.open(e.path);
+    if (!mapFile) return 0;
+    mapKind = e.kind;
+    bool geo = e.kind == LogKind::GeoTrack;
+    mapCols = history_default_cols(e.kind);
+    mapN = 0;
+    mapPartial = false;
+    int32_t minx = INT32_MAX, miny = INT32_MAX, maxx = INT32_MIN, maxy = INT32_MIN;
+    uint32_t rows = 0, lines = 0;
+    double dist = 0, prevLat = 0, prevLon = 0;
+    char firstT[12] = "--", lastT[12] = "--";
+    char buf[256];
+    LineReader r(mapFile);
+    while (r.next(buf, sizeof(buf))) {
+        if (histScanTick(++lines)) { mapFile.close(); return -1; }  // "sair"/LFT/RST
+        if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &mapCols); continue; }
+        if (buf[0] == '\0' || strncmp(buf, "utc,", 4) == 0 || strncmp(buf, "WigleWifi", 9) == 0) continue;
+        rows++;
+        double lat, lon;
+        if (!history_point(mapCols, buf, &lat, &lon)) continue;
+        if (mapN >= MAP_MAX_POINTS) { mapPartial = true; break; }
+        MapPoint& p = mapPts[mapN++];
+        map_px17(lon, lat, &p.x17, &p.y17);
+        p.off = r.lineStart;
+        int rs;
+        p.rssi = (!geo && wigle_rssi(buf, history_col(mapCols.rssi, history_extra(mapCols, buf)), &rs)) ? rs : 0;
+        if (p.x17 < minx) minx = p.x17;
+        if (p.x17 > maxx) maxx = p.x17;
+        if (p.y17 < miny) miny = p.y17;
+        if (p.y17 > maxy) maxy = p.y17;
+        if (geo) {
+            if (mapN > 1) dist += geo_distance_m(prevLat, prevLon, lat, lon);
+            prevLat = lat;
+            prevLon = lon;
+            char t[12];
+            if (csv_field(buf, 0, t, sizeof(t))) {
+                if (mapN == 1) strcpy(firstT, t);
+                strcpy(lastT, t);
+            }
+        }
+    }
+    if (geo) snprintf(mapSum, sizeof(mapSum), "%.2f KM  %s>%s", dist / 1000.0, firstT, lastT);
+    else snprintf(mapSum, sizeof(mapSum), "REDES %lu  COM POS %d", (unsigned long)rows, mapN);
+    if (mapN > 0) {
+        mapView.z = map_fit(minx, miny, maxx, maxy, MAP_FIT_W, MAP_FIT_H);
+        mapView.cx17 = minx + (maxx - minx) / 2;
+        mapView.cy17 = miny + (maxy - miny) / 2;
+    } else {
+        map_px17(-46.6333, -23.5505, &mapView.cx17, &mapView.cy17);  // centro de SP
+        mapView.z = MAP_ZMIN;
+    }
+    return 1;
+}
+
+// Quadrados do SD no sprite; quadrado ausente = preto com a grade da tela Geo.
+void mapDrawTiles() {
+    static TileBlit blits[9];
+    int n = map_blits(mapView, 320, 240, blits, 9);
+    uint8_t* fb = (uint8_t*)menuFb.getPointer();
+    char path[40];
+    for (int i = 0; i < n; i++) {
+        const TileBlit& b = blits[i];
+        File t;
+        if (b.tx >= 0 && b.ty >= 0) {
+            map_tile_path(path, sizeof(path), mapView.z, b.tx, b.ty);
+            t = SD.open(path);
+        }
+        if (!t) {
+            menuFb.fillRect(b.dx, b.dy, b.w, b.h, TFT_BLACK);
+            for (int gx = (b.dx + 31) / 32 * 32; gx < b.dx + b.w; gx += 32) menuFb.drawFastVLine(gx, b.dy, b.h, 0x0200);
+            for (int gy = (b.dy + 31) / 32 * 32; gy < b.dy + b.h; gy += 32) menuFb.drawFastHLine(b.dx, gy, b.w, 0x0200);
+            continue;
+        }
+        for (int r = 0; r < b.h; r++) {
+            uint8_t* dst = fb + ((uint32_t)(b.dy + r) * 320 + b.dx) * 2;
+            t.seek((uint32_t)(b.sy + r) * 512 + b.sx * 2);
+            if (t.read(dst, b.w * 2) != b.w * 2) memset(dst, 0, b.w * 2);
+            if (MAP_BYTES_SWAP)
+                for (int k = 0; k < b.w * 2; k += 2) { uint8_t c = dst[k]; dst[k] = dst[k + 1]; dst[k + 1] = c; }
+        }
+        t.close();
+        gpsPoll();
+    }
+}
+
+void mapButton(int16_t x, const char* label, uint16_t color) {
+    menuFb.fillRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
+    menuFb.drawRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
+    menuFb.setTextDatum(MC_DATUM);
+    menuFb.setTextColor(color);
+    menuFb.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
+}
+
+// Monta o quadro: quadrados, pontos, mira (cursor), barras e botoes; envia para a tela.
+void mapDrawFrame(const HistEntry& e, bool cursor) {
+    mapDrawTiles();
+    bool geo = mapKind == LogKind::GeoTrack;
+    bool havePrev = false;
+    int16_t px = 0, py = 0;
+    for (int i = 0; i < mapN; i++) {
+        int16_t sx, sy;
+        bool vis = map_to_screen(mapView, mapPts[i].x17, mapPts[i].y17, 320, 240, &sx, &sy);
+        if (geo) {
+            if (vis && havePrev) menuFb.drawLine(px, py, sx, sy, 0x07E0);
+            havePrev = vis;
+            px = sx;
+            py = sy;
+        } else if (vis) {
+            menuFb.fillRect(sx - 1, sy - 1, 3, 3, mapPts[i].rssi ? rssi_color(mapPts[i].rssi) : TFT_CYAN);
+        }
+    }
+    int16_t sx, sy;
+    if (geo && mapN > 0) {
+        if (map_to_screen(mapView, mapPts[0].x17, mapPts[0].y17, 320, 240, &sx, &sy)) menuFb.fillCircle(sx, sy, 3, TFT_CYAN);
+        if (map_to_screen(mapView, mapPts[mapN - 1].x17, mapPts[mapN - 1].y17, 320, 240, &sx, &sy))
+            menuFb.fillCircle(sx, sy, 3, TFT_RED);
+    }
+    menuFb.setTextSize(1);
+    if (mapN == 0) {
+        menuFb.setTextDatum(MC_DATUM);
+        menuFb.setTextColor(TFT_YELLOW, TFT_BLACK);
+        menuFb.drawString("SEM PONTOS COM POSICAO", 160, 110);
+    }
+    if (cursor) {
+        menuFb.drawFastHLine(157, 120, 7, TFT_YELLOW);
+        menuFb.drawFastVLine(160, 117, 7, TFT_YELLOW);
+    }
+    // Barra superior
+    menuFb.fillRect(0, 0, 320, MAP_TOP_H, TFT_BLACK);
+    const char* name = strrchr(e.path, '/');
+    name = name ? name + 1 : e.path;
+    char line[64];
+    snprintf(line, sizeof(line), "MAPA // %.16s  %d PTS  Z%u%s", name, mapN, (unsigned)mapView.z,
+             mapPartial ? " PARCIAL" : "");
+    menuFb.setTextDatum(TL_DATUM);
+    menuFb.setTextColor(0x07E0);
+    menuFb.drawString(line, 4, 3);
+    if (geoRec) {
+        menuFb.fillCircle(287, 6, 3, TFT_RED);
+        menuFb.setTextColor(TFT_RED);
+        menuFb.drawString("REC", 294, 3);
+    }
+    // Rodape: resumo, credito do mapa e botoes
+    menuFb.fillRect(0, MAP_FOOT_Y, 320, 240 - MAP_FOOT_Y, TFT_BLACK);
+    menuFb.setTextColor(0x03E0);
+    menuFb.drawString(mapSum, 4, 204);
+    menuFb.setTextDatum(TR_DATUM);
+    menuFb.drawString("(c) OpenStreetMap", 316, 206);
+    mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
+    mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
+    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    menuFb.pushSprite(0, 0);
+}
+
+void mapFree() {
+    if (mapFile) mapFile.close();
+    free(mapPts);
+    mapPts = nullptr;
+    mapN = 0;
+}
+
+// Abre o mapa de um arquivo do Historico. Sem PSRAM (sem sprite ou sem memoria para os
+// pontos): o detalhe antigo, sem mapa.
+void runMapView(const HistEntry& e) {
+    if (menuFbReady) mapPts = (MapPoint*)ps_malloc(MAP_MAX_POINTS * sizeof(MapPoint));
+    if (!mapPts) { showHistoryDetail(e); return; }
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(1);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(0x07E0);
+    tft.drawString("LENDO...", 160, 120);
+    int st = mapLoad(e);
+    if (st == 0) {
+        tft.setTextColor(TFT_RED);
+        tft.drawString("ERRO AO ABRIR O ARQUIVO", 160, 140);
+        mapFree();
+        waitExitTap();
+        return;
+    }
+    if (st > 0) {
+        mapDrawFrame(e, false);
+        focusSet(MAP_BTN_TARGETS, 3, 2, false);
+        tapLatch = TapLatch();
+        uint16_t x, y;
+        while (true) {
+            if (takeTap(&x, &y) && exit_hit(x, y)) break;
+            idle(30);
+        }
+    }
+    mapFree();
+}
+
 void runHistoryApp() {
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
@@ -1106,7 +1299,7 @@ void runHistoryApp() {
             } else if (y >= HIST_LIST_Y && y < HIST_LIST_Y + HIST_ROWS * HIST_ROW_H) {
                 int idx = histTop + (y - HIST_LIST_Y) / HIST_ROW_H;
                 if (idx < histCount) {
-                    showHistoryDetail(histList[idx]);
+                    runMapView(histList[idx]);
                     drawHistoryList();
                     tapLatch = TapLatch();
                 }
