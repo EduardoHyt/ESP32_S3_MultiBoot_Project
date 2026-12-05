@@ -57,6 +57,8 @@ MUST_BE_ON = [
     # nfc_view.c (v2.2.2) chama chameleon_manager_* sempre que ha NFC, mas o .c so
     # compila com NFC_CHAMELEON: sem ela o link falha (todas as configs oficiais com PN532 ligam)
     "NFC_CHAMELEON",
+    # sem particao de coredump no Cyber-Deck: com TO_FLASH o Ghost loga erro a cada boot
+    "ESP_COREDUMP_ENABLE_TO_NONE",
 ]
 
 # Precisam de "n" explicito: a base (CrowPanel 2.8) liga varios deles.
@@ -65,6 +67,9 @@ MUST_BE_OFF = [
     "LV_TFT_DISPLAY_CONTROLLER_ST7789", "LV_TFT_DISPLAY_USER_CONTROLLER_ST7789",
     "HAS_LORA", "HAS_MESHCORE", "HAS_RTC_CLOCK", "NFC_ST25R3916",
     "HAS_BATTERY", "USE_USB_KEYBOARD", "LV_I2C_TOUCH_PORT_1",
+    "ESP_COREDUMP_ENABLE_TO_FLASH",
+    # 2a porta I2C herdada da CrowPanel em SDA 15 / SCL 16 = NRF24 CE e CC1101 GDO0
+    "I2C_MANAGER_1_ENABLED",
 ]
 
 PIN_KEY = re.compile(r"(PIN|_IO|SPI_(MOSI|MISO|CLK|CS)|I2C_MANAGER_\d_(SDA|SCL)|_SDA|_SCL)")
