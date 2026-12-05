@@ -80,6 +80,50 @@ void test_latch_keeps_first() {
     TEST_ASSERT_FALSE(latch_take(l, &x, &y));
 }
 
+// ---------- Arraste (mapa) ----------
+void test_drag_tap_parado() {
+    DragState s;
+    TEST_ASSERT_EQUAL(DragEv::None, drag_update(s, true, 50, 50).ev);
+    TEST_ASSERT_EQUAL(DragEv::None, drag_update(s, true, 50, 50).ev);
+    DragOut o = drag_update(s, false, 0, 0);
+    TEST_ASSERT_EQUAL(DragEv::Tap, o.ev);
+    TEST_ASSERT_EQUAL(50, o.x);
+    TEST_ASSERT_EQUAL(50, o.y);
+}
+void test_drag_tap_tremido() {
+    DragState s;
+    drag_update(s, true, 50, 50);
+    TEST_ASSERT_EQUAL(DragEv::None, drag_update(s, true, 53, 52).ev);
+    DragOut o = drag_update(s, false, 0, 0);
+    TEST_ASSERT_EQUAL(DragEv::Tap, o.ev);
+    TEST_ASSERT_EQUAL(50, o.x);
+    TEST_ASSERT_EQUAL(50, o.y);
+}
+void test_drag_move() {
+    DragState s;
+    drag_update(s, true, 50, 50);
+    DragOut o = drag_update(s, true, 60, 50);
+    TEST_ASSERT_EQUAL(DragEv::Move, o.ev);
+    TEST_ASSERT_EQUAL(10, o.dx);
+    TEST_ASSERT_EQUAL(0, o.dy);
+    o = drag_update(s, true, 65, 52);
+    TEST_ASSERT_EQUAL(DragEv::Move, o.ev);
+    TEST_ASSERT_EQUAL(5, o.dx);
+    TEST_ASSERT_EQUAL(2, o.dy);
+    TEST_ASSERT_EQUAL(DragEv::None, drag_update(s, false, 0, 0).ev);
+}
+void test_drag_tap_depois_de_arraste() {
+    DragState s;
+    drag_update(s, true, 50, 50);
+    drag_update(s, true, 90, 80);
+    drag_update(s, false, 0, 0);
+    TEST_ASSERT_EQUAL(DragEv::None, drag_update(s, true, 20, 220).ev);
+    DragOut o = drag_update(s, false, 0, 0);
+    TEST_ASSERT_EQUAL(DragEv::Tap, o.ev);
+    TEST_ASSERT_EQUAL(20, o.x);
+    TEST_ASSERT_EQUAL(220, o.y);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_map_swap_only);
@@ -94,5 +138,9 @@ int main() {
     RUN_TEST(test_sample_error_keeps_state);
     RUN_TEST(test_sample_error_then_up_then_down);
     RUN_TEST(test_latch_keeps_first);
+    RUN_TEST(test_drag_tap_parado);
+    RUN_TEST(test_drag_tap_tremido);
+    RUN_TEST(test_drag_move);
+    RUN_TEST(test_drag_tap_depois_de_arraste);
     return UNITY_END();
 }

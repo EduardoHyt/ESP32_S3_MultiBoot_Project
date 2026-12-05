@@ -1,5 +1,5 @@
 # Name,   Type, SubType, Offset,   Size,     Flags
-# app1 Bruce 4,25 MB (binario medido: 4.159.136 B); app2 Ghost 4 MB; app3 Marauder 2,5 MB (medido: 1.753.712 B).
+# app0 launcher 1,5 MB (medido: 1.097.844 B); app1 Bruce 4,25 MB (medido: 4.157.376 B); app2 Ghost 4 MB (medido: 3.681.808 B); app3 Marauder 2,5 MB (medido: 1.748.224 B); app4 livre. Medicoes de 2026-12-05.
 nvs,      data, nvs,     0x009000, 0x005000,
 otadata,  data, ota,     0x00E000, 0x002000,
 app0,     app,  ota_0,   0x010000, 0x180000,
