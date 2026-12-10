@@ -42,6 +42,10 @@ FAKE = {
     ),
     "esp32_marauder.ino": pm.INO_INCLUDE_OLD + "\n" + pm.INO_LOOP_OLD + "\n}\n",
     "SDInterface.cpp": SD_FAKE,
+    "MenuFunctions.cpp": (
+        pm.MENU_INC_OLD + "\nvoid MenuFunctions::main(uint32_t currentTime)\n{\n"
+        + pm.MENU_BACK_OLD + "\n  boolean pressed = false;\n}\n"
+    ),
 }
 
 
@@ -93,6 +97,29 @@ class TestPatchMarauder(unittest.TestCase):
         self.assertIn("launcher_exit_hold_wh(touched != 0, *x, *y, millis(), "
                       "this->tft.width(), this->tft.height());", corpo)
         self.assertIn("return touched;", corpo)
+
+    def test_joystick(self):
+        self.run_patch()
+        d = self.read("Display.cpp")
+        corpo = d.split("#ifdef MARAUDER_CYBERDECK", 1)[1].split("#else", 1)[0]
+        # o joystick so entra depois do "sair" por toque e quando o dedo nao toca
+        self.assertLess(corpo.index("launcher_exit_hold_wh"), corpo.index("cyberdeck_joy_touch"))
+        self.assertIn("if (!touched && cyberdeck_joy_touch(x, y)) touched = 1;", corpo)
+        m = self.read("MenuFunctions.cpp")
+        self.assertIn('#include "cyberdeck_exit.h"', m)
+        self.assertLess(m.index("updateMenuMarquee"), m.index("cyberdeck_joy_back()"))
+        self.assertLess(m.index("cyberdeck_joy_back()"), m.index("boolean pressed"))
+        self.assertIn("this->changeMenu(current_menu->parentMenu, true);", m)
+        self.assertTrue(os.path.exists(os.path.join(self.sketch, "joystick_logic.h")))
+
+    def test_joystick_nos_pinos_do_launcher(self):
+        import re
+        def pins(path, prefix):
+            with io.open(path, encoding="utf-8") as f:
+                return {k[len(prefix):]: int(v) for k, v in
+                        re.findall(r"#define (" + prefix + r"\w+)\s+(\d+)", f.read())}
+        self.assertEqual(pins(os.path.join(PROJ, "firmwares", "marauder", "cyberdeck_exit.h"), "CD_JOY_"),
+                         pins(os.path.join(INCLUDE, "pinout_config.h"), "PIN_JOY_"))
 
     def test_sd_no_spi_da_tela(self):
         self.run_patch()

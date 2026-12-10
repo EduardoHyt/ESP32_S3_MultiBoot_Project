@@ -12,7 +12,10 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
 - SDInterface.cpp: SD no mesmo SPIClass da tela (TFT_eSPI::getSPIinstance) e atualizacao pelo
   SD desligada (runUpdate). Ela grava na particao OTA seguinte a do Marauder (app3 -> app4),
   que nao e dele; atualize pelo PC (flash_firmwares.py).
-- Copia exit_logic.h, launcher_exit.h, screen_layout.h e cyberdeck_exit.h para o sketch.
+- MenuFunctions.cpp: esquerda/RST do joystick voltam ao menu anterior; cima, baixo, MID e
+  direita entram pela leitura do touch (cyberdeck_exit.h).
+- Copia exit_logic.h, launcher_exit.h, screen_layout.h, joystick_logic.h e cyberdeck_exit.h
+  para o sketch.
 Idempotente: rodar de novo nao duplica nada.
 """
 import io
@@ -76,12 +79,29 @@ TOUCH_NEW = """        #ifdef MARAUDER_CYBERDECK
           CYBERDECK_EXIT_BUTTON();
           uint8_t touched = this->tft.getTouch(x, y, threshold);
           launcher_exit_hold_wh(touched != 0, *x, *y, millis(), this->tft.width(), this->tft.height());
+          // Joystick segurado = toque na faixa cima / selecionar / baixo.
+          if (!touched && cyberdeck_joy_touch(x, y)) touched = 1;
           return touched;
         }
         #else
         return this->tft.getTouch(x, y, threshold);
         #endif
 """
+# MenuFunctions.cpp: esquerda/RST do joystick voltam ao menu anterior (como o Backspace da Cardputer).
+MENU_INC_OLD = '#include "MenuFunctions.h"\n'
+MENU_INC_NEW = '#include "MenuFunctions.h"\n#include "cyberdeck_exit.h"\n'
+MENU_BACK_OLD = "  this->updateMenuMarquee(currentTime);\n"
+MENU_BACK_NEW = MENU_BACK_OLD + """
+  #ifdef MARAUDER_CYBERDECK
+    CYBERDECK_EXIT_BUTTON();
+    if (cyberdeck_joy_back() && wifi_scan_obj.currentScanMode == WIFI_SCAN_OFF &&
+        current_menu->parentMenu != NULL) {
+      this->changeMenu(current_menu->parentMenu, true);
+      return;
+    }
+  #endif
+"""
+
 # setCalData: primeira opcao das listas de retrato e de paisagem (a TFT_DIY da Guition vem depois).
 CAL_PORTRAIT_OLD = "      #ifdef TFT_SHIELD\n        uint16_t calData[5] = { 275, 3494, 361, 3528, 4 };"
 CAL_LANDSCAPE_OLD = "      #ifdef TFT_SHIELD\n        uint16_t calData[5] = { 391, 3491, 266, 3505, 7 };"
@@ -173,6 +193,10 @@ def main():
         (CAL_PORTRAIT_OLD, cal_new(CAL_PORTRAIT_OLD, portrait), False),
         (CAL_LANDSCAPE_OLD, cal_new(CAL_LANDSCAPE_OLD, landscape), False),
     ])
+    patch_file(os.path.join(sketch, "MenuFunctions.cpp"), [
+        (MENU_INC_OLD, MENU_INC_NEW, False),
+        (MENU_BACK_OLD, MENU_BACK_NEW, False),
+    ])
     ino_path = os.path.join(sketch, "esp32_marauder.ino")
     ino = io.open(ino_path, encoding="utf-8").read()
     if "cyberdeck_exit.h" not in ino:
@@ -185,7 +209,7 @@ def main():
         (SD_BEGIN_OLD, SD_BEGIN_NEW, False),
         (SD_UPDATE_OLD, SD_UPDATE_NEW, False),
     ])
-    for name in ("exit_logic.h", "launcher_exit.h", "screen_layout.h"):
+    for name in ("exit_logic.h", "launcher_exit.h", "screen_layout.h", "joystick_logic.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyberdeck_exit.h"), sketch)
     print("Marauder preparado para o Cyber-Deck")

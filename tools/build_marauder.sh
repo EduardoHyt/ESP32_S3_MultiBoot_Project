@@ -22,6 +22,8 @@ esac
 CLI="$BIN/arduino-cli"
 PY=python3
 if [ "$WIN" = 1 ]; then CLI="$BIN/arduino-cli.exe"; PY=python; fi
+# Windows: o "python" pode ser o atalho da Microsoft Store; cai no Python do PlatformIO
+"$PY" -c "" >/dev/null 2>&1 || PY="$HOME/.platformio/penv/Scripts/python.exe"
 mkdir -p "$WORK" "$LIBS" "$BIN"
 
 # 1. arduino-cli
