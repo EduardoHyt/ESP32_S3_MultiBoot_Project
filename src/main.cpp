@@ -7,7 +7,7 @@
 #include <esp_partition.h>
 #include "pinout_config.h"
 #include "icons_placeholder.h"
-#include "ft6336.h"
+#include "xpt2046.h"
 #include "launcher_exit.h"
 #include <TinyGPSPlus.h>
 #include "gps_logic.h"
@@ -24,6 +24,8 @@
 #include <WiFi.h>
 
 TFT_eSPI tft = TFT_eSPI();
+// SPI unico do aparelho: o da TFT_eSPI (USE_FSPI_PORT). SD e radios usam este, nunca o SPI global.
+static SPIClass& spiBus() { return TFT_eSPI::getSPIinstance(); }
 
 // Framebuffer do menu na PSRAM (double-buffer): compoe o quadro fora da tela e o envia
 // de uma vez, eliminando o flicker do launcher. Se a alocacao falhar (sem PSRAM),
@@ -107,6 +109,87 @@ void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* labe
 void drawGpsInfo();
 GpsState gpsCurrentState();
 
+#ifdef TOUCH_DEBUG
+// Tela de calibracao (so com -DTOUCH_DEBUG): pede um toque em cada cruz, calcula a
+// calibracao (xpt_cal_from_corners) e mostra os XPT_CAL_* para o platformio.ini. Depois fica
+// num modo de teste: um ponto verde onde o toque cai com a calibracao nova.
+static void calCross(int16_t x, int16_t y, uint16_t color) {
+    tft.drawFastHLine(x - 10, y, 21, color);
+    tft.drawFastVLine(x, y - 10, 21, color);
+}
+
+// Espera um toque firme, devolve a media do cru enquanto apoiado e espera soltar.
+static void calCapture(uint16_t* rx, uint16_t* ry) {
+    for (;;) {
+        uint32_t sx = 0, sy = 0, n = 0;
+        uint16_t x, y;
+        while (true) {
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) == TouchSample::Down) break;
+            delay(10);
+        }
+        delay(60);  // deixa a caneta assentar
+        while (n < 16) {
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) != TouchSample::Down) break;
+            sx += x; sy += y; n++;
+            delay(10);
+        }
+        while (true) {  // espera soltar
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) != TouchSample::Down) break;
+            delay(10);
+        }
+        delay(150);
+        if (n >= 8) { *rx = sx / n; *ry = sy / n; return; }
+    }
+}
+
+void touchCalibrationScreen() {
+    const int16_t m = XPT_CAL_MARGIN;
+    const int16_t cx[4] = {m, (int16_t)(319 - m), m, (int16_t)(319 - m)};
+    const int16_t cy[4] = {m, m, (int16_t)(239 - m), (int16_t)(239 - m)};
+    uint16_t rx[4], ry[4];
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("CALIBRACAO DO TOUCH", 160, 90, 2);
+    if (!hwStatus.touch) {
+        tft.setTextColor(TFT_RED, TFT_BLACK);
+        tft.drawString("TOUCH NAO RESPONDE: CONFIRA T_DO/T_CS", 160, 120, 2);
+    }
+    for (uint8_t i = 0; i < 4; i++) {
+        tft.drawString("Toque e segure na cruz amarela", 160, 120, 2);
+        calCross(cx[i], cy[i], TFT_YELLOW);
+        calCapture(&rx[i], &ry[i]);
+        calCross(cx[i], cy[i], TFT_DARKGREY);
+    }
+    XptCal c = xpt_cal_from_corners(rx, ry);
+    xpt2046_set_cal(c);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.drawString("FOTOGRAFE ESTA TELA", 160, 40, 2);
+    char b[64];
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    snprintf(b, sizeof b, "X %u-%u  Y %u-%u", c.xMin, c.xMax, c.yMin, c.yMax);
+    tft.drawString(b, 160, 70, 2);
+    snprintf(b, sizeof b, "SWAP %d  INV_X %d  INV_Y %d", c.swapXY, c.invertX, c.invertY);
+    tft.drawString(b, 160, 90, 2);
+    for (uint8_t i = 0; i < 4; i++) {
+        snprintf(b, sizeof b, "%u: %u,%u", i + 1, rx[i], ry[i]);
+        tft.drawString(b, 160, 115 + i * 16, 1);
+    }
+    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+    tft.drawString("Agora desenhe: o ponto segue a caneta?", 160, 190, 2);
+    tft.setTextDatum(TL_DATUM);
+    for (;;) {
+        uint16_t x = 0, y = 0;
+        if (xpt2046_sample(&x, &y) == TouchSample::Down) tft.fillCircle(x, y, 2, TFT_GREEN);
+        delay(15);
+    }
+}
+#endif
+
 void setup() {
     Serial.begin(115200);
 
@@ -115,6 +198,7 @@ void setup() {
     pinMode(PIN_SD_CS, OUTPUT);    digitalWrite(PIN_SD_CS, HIGH);
     pinMode(PIN_CC1101_CS, OUTPUT);digitalWrite(PIN_CC1101_CS, HIGH);
     pinMode(PIN_NRF24_CS, OUTPUT); digitalWrite(PIN_NRF24_CS, HIGH);
+    pinMode(PIN_TOUCH_CS, OUTPUT); digitalWrite(PIN_TOUCH_CS, HIGH);
 
     pinMode(PIN_TFT_BL, OUTPUT);
     digitalWrite(PIN_TFT_BL, HIGH);
@@ -123,9 +207,9 @@ void setup() {
     for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
     pinMode(PIN_EXIT_BTN, INPUT_PULLUP);  // RST do joystick: no launcher = voltar
 
-    SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
-    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-    hwStatus.touch = ft6336_begin(Wire, PIN_TOUCH_RST);
+    // O barramento SPI e aberto pelo tft.init() (pinos 11/12/13). Tela, SD e radios usam
+    // o mesmo objeto (spiBus()): com dois objetos no mesmo SPI2 o core 3.x zera o barramento.
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);  // PN532
 
     // GPS sempre ativo, inclusive quando o boot pula o diagnostico
     Serial1.setRxBufferSize(1024);
@@ -134,6 +218,10 @@ void setup() {
     tft.init();
     tft.setRotation(1); // Paisagem 320x240
     tft.fillScreen(TFT_BLACK);
+    hwStatus.touch = xpt2046_begin(tft);  // touch no mesmo SPI: depois do tft.init()
+#ifdef TOUCH_DEBUG
+    touchCalibrationScreen();  // nao volta: so para calibrar
+#endif
 
     initMatrix();
     // Framebuffer do menu (320x240x16bpp = 150KB) na PSRAM para o double-buffer.
@@ -172,7 +260,7 @@ void idle(uint32_t ms, bool keepTaps) {
         gpsPoll();
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
-        if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        if (xpt2046_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
         JoyEvent e = joyPoll();
         if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
@@ -264,7 +352,7 @@ void joyHandle(JoyEvent e, bool keepTaps) {
 // Toque guardado primeiro; senao, le o touch agora.
 bool takeTap(uint16_t* x, uint16_t* y) {
     if (latch_take(tapLatch, x, y)) return true;
-    return ft6336_tap(x, y);
+    return xpt2046_tap(x, y);
 }
 
 GpsState gpsCurrentState() {
@@ -352,15 +440,15 @@ uint16_t rfColor(ChipCheck c) {
 
 // Le o VERSION do CC1101 (0x00/0xFF = nada respondendo).
 uint8_t rfReadCc1101Version() {
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    spiBus().beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
     digitalWrite(PIN_CC1101_CS, LOW);
     // O CC1101 baixa o MISO quando o oscilador esta pronto.
     uint32_t t0 = millis();
     while (digitalRead(PIN_SPI_MISO) == HIGH && millis() - t0 < 10) {}
-    SPI.transfer(CC1101_READ_VERSION);
-    uint8_t v = SPI.transfer(0x00);
+    spiBus().transfer(CC1101_READ_VERSION);
+    uint8_t v = spiBus().transfer(0x00);
     digitalWrite(PIN_CC1101_CS, HIGH);
-    SPI.endTransaction();
+    spiBus().endTransaction();
     return v;
 }
 
@@ -368,12 +456,12 @@ uint8_t rfReadCc1101Version() {
 uint8_t rfReadNrf24SetupAw() {
     pinMode(PIN_NRF24_CE, OUTPUT);
     digitalWrite(PIN_NRF24_CE, LOW);
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    spiBus().beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
     digitalWrite(PIN_NRF24_CS, LOW);
-    SPI.transfer(NRF24_READ_SETUP_AW);
-    uint8_t v = SPI.transfer(0xFF);
+    spiBus().transfer(NRF24_READ_SETUP_AW);
+    uint8_t v = spiBus().transfer(0xFF);
     digitalWrite(PIN_NRF24_CS, HIGH);
-    SPI.endTransaction();
+    spiBus().endTransaction();
     return v;
 }
 
@@ -425,8 +513,8 @@ void runHardwareDiagnostics() {
     typeLine(hwStatus.gps ? "[OK]   GPS NMEA" : "[FAIL] GPS NO DATA",
              hwStatus.gps ? 0x07E0 : TFT_RED, 126);
 
-    // 6. Touch capacitivo FT6336 (detectado no setup)
-    typeLine(hwStatus.touch ? "[OK]   TOUCH FT6336" : "[FAIL] TOUCH FT6336",
+    // 6. Touch resistivo XPT2046 (detectado no setup)
+    typeLine(hwStatus.touch ? "[OK]   TOUCH XPT2046" : "[FAIL] TOUCH XPT2046",
              hwStatus.touch ? 0x07E0 : TFT_RED, 148);
 
     idle(400, false);
@@ -578,7 +666,7 @@ bool ensureSd() {
         SD.end();
         hwStatus.sdCard = false;
     }
-    hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus());
     return hwStatus.sdCard;
 }
 
@@ -967,7 +1055,7 @@ bool histScanTick(uint32_t n) {
     JoyEvent je = joyPoll();
     if (je == JoyEvent::Left || je == JoyEvent::Back) return true;  // LFT/RST = voltar tambem cancela
     uint16_t x, y;
-    return ft6336_tap(&x, &y) && exit_hit(x, y);
+    return xpt2046_tap(&x, &y) && exit_hit(x, y);
 }
 
 // Detalhe: le o arquivo (2 passadas: resumo/limites, depois desenho) e espera "sair".
@@ -1366,13 +1454,13 @@ enum class MapEv : uint8_t { None, Redraw, Pan, Tap, Center, Quit };
 // Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch.
 void mapInputStart() {
     uint16_t x, y;
-    while (ft6336_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
+    while (xpt2046_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
     tapLatch = TapLatch();
 }
 
 MapEv mapInput(MapIn& in, uint16_t* tx, uint16_t* ty) {
     uint16_t x, y;
-    TouchSample ts = ft6336_sample(&x, &y);
+    TouchSample ts = xpt2046_sample(&x, &y);
     if (ts != TouchSample::Error) {
         DragOut o = drag_update(in.drag, ts == TouchSample::Down, x, y);
         if (o.ev == DragEv::Move) { map_pan(mapView, o.dx, o.dy); return MapEv::Pan; }

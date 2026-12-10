@@ -31,16 +31,15 @@ Siga na ordem. Anote o resultado de cada item (OK, falhou e o que apareceu) na c
 
 5. [ ] Ao ligar, entra direto no menu com a chuva Matrix, sem senha.
 6. [ ] **O menu não pisca.** A chuva anima sem quadro preto entre um quadro e outro, e os rótulos BRUCE, GHOST ESP, MARAUDER e HACKER MAP ficam firmes. O menu é montado num framebuffer de 153.600 B na PSRAM.
-7. [ ] Se a tela travar em `tft.init()` (reinício em loop), adicione `-DUSE_HSPI_PORT=1` em `build_flags` e regrave.
+7. [x] Reinício em loop no `tft.init()`: corrigido em 2026-12-09 com `-DUSE_FSPI_PORT=1` (não `USE_HSPI_PORT`, que disputaria os pinos com o SD).
 
 ## 3. Calibração do touch (launcher)
 
-8. [ ] Grave com `-DTOUCH_DEBUG` em `build_flags` e abra `pio device monitor`. **Esperado no boot:** `[touch] FT6336 ok`.
-9. [ ] Toque nos cantos superior esquerdo e inferior direito. **Esperado:** o log `[touch] raw=... -> x,y` mostra cerca de `(0,0)` e `(319,239)`. Se sair espelhado ou girado, ajuste `FT6336_SWAP_XY`, `FT6336_INVERT_X` e `FT6336_INVERT_Y` em `include/ft6336.h` e regrave.
-10. [ ] **Dedo apoiado não repete:** segure o dedo sobre um item do menu. Deve abrir uma vez só.
-11. [ ] **Toques rápidos e leves:** todos registram. Se algum se perder, a ideia é ler o touch pelo `CTP_INT` (GPIO 17).
-12. [ ] **Touch ausente:** desligue o FT6336 e ligue o aparelho. **Esperado:** o launcher abre mesmo assim, mostra no rodapé "TOUCH FT6336 NAO RESPONDE…" e o Serial loga `[touch] FT6336 sem resposta`.
-13. [ ] Tire o `-DTOUCH_DEBUG`, grave a calibração final e anote os valores no `README.md`.
+8. [x] Grave com `-DTOUCH_DEBUG`: a tela de calibração pede um toque em cada cruz e mostra os `XPT_CAL_*` (feito em 2026-12-09; valores em `include/xpt2046.h`).
+9. [x] Depois da calibração, o ponto verde segue a caneta.
+10. [ ] **Dedo apoiado não repete:** segure a caneta sobre um item do menu. Deve abrir uma vez só.
+11. [ ] **Toques rápidos e leves:** todos registram. Se algum se perder, aumente a sensibilidade baixando `XPT_Z_MIN` em `touch_logic.h`.
+12. [ ] **Touch ausente:** solte o `T_CS` e ligue o aparelho. **Esperado:** o launcher abre mesmo assim e mostra no rodapé "TOUCH NAO RESPONDE…".
 
 ## 4. Diagnóstico (POST)
 

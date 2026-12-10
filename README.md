@@ -5,8 +5,8 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
 - `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e SPIFFS. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
-- `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532 + touch FT6336), UART (GPS NEO-M8N) e IR.
-- `include/ft6336.h` + `include/touch_logic.h`: Driver próprio do touch capacitivo FT6336.
+- `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532), touch XPT2046 no SPI, UART (GPS NEO-M8N) e IR.
+- `include/xpt2046.h` + `include/touch_logic.h`: Driver do touch resistivo XPT2046 (pela TFT_eSPI) e a lógica de calibração.
 - `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).
 - `include/gps_logic.h`: Estado do GPS (`SEM DADOS` / `BUSCANDO SATS` / `FIX OK`) e linha de status da tela Geo.
 - `include/geo_log.h`: Gravação do trajeto (nome do arquivo, formato da linha, distância).
@@ -42,11 +42,11 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 ## Ligações (montagem)
 Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `docs/hardware/ligacoes.html` (abre no navegador).
 
-## Touch capacitivo FT6336
-- A tela é ILI9341 2.8" com touch **capacitivo FT6336** no I2C, endereço `0x38`. Ele divide o barramento com o PN532 (`0x24`).
-- Ligação: `CTP_SDA` → GPIO 8, `CTP_SCL` → GPIO 18, `CTP_RST` → GPIO 2, `CTP_INT` → GPIO 17 (reservado; a leitura atual é por polling).
-- O `TFT_eSPI` cuida só da tela. O aviso de build "TOUCH_CS pin not defined" é esperado.
-- Calibração: se o toque sair espelhado ou girado, ajuste `FT6336_SWAP_XY`, `FT6336_INVERT_X` e `FT6336_INVERT_Y` (em `ft6336.h` ou via `build_flags`). Com `-DTOUCH_DEBUG`, o monitor serial mostra `[touch] raw=... -> x,y` a cada toque.
+## Tela ST7789 e touch resistivo XPT2046
+- A tela é o módulo vermelho 2,8" "TPM408-2.8": controlador **ST7789** (`ST7789_DRIVER`, cores BGR, sem inversão) e touch **resistivo XPT2046** no mesmo SPI da tela.
+- Ligação do touch: `T_CLK` → GPIO 12, `T_DIN` → GPIO 11, `T_DO` → GPIO 13 (os três junto com a tela), `T_CS` → GPIO 2 (`TOUCH_CS`), `T_IRQ` sem ligação (GPIO 17 reservado).
+- Tela, touch e SD usam um único objeto SPI (`spiBus()`, o da TFT_eSPI). Não use o `SPI` global.
+- Calibração (2026-12-09): X 142–3805, Y 206–3781, eixos trocados, sem inversão (`XPT_CAL_*` em `include/xpt2046.h`). Para refazer, grave com `-DTOUCH_DEBUG`: a tela pede um toque em cada canto e mostra os valores novos.
 
 ## Botão "sair" e retorno ao launcher
 - O launcher fica em `ota_0`. Os firmwares mostram um botão pequeno "sair" no canto inferior direito.
