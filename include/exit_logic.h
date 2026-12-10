@@ -1,15 +1,16 @@
-// Logica pura do botao "sair" (canto inferior direito, tela 320x240) e da
+// Logica pura do botao "sair" (canto inferior direito da tela em pe, 240x320) e da
 // decisao de entrada no boot. Sem Arduino, testavel no PC.
 #pragma once
 #include <stdint.h>
+#include "screen_layout.h"
 
-constexpr int16_t EXIT_BTN_X = 272;
-constexpr int16_t EXIT_BTN_Y = 218;
+constexpr int16_t EXIT_SCREEN_W = SCREEN_W;
+constexpr int16_t EXIT_SCREEN_H = SCREEN_H;
 constexpr int16_t EXIT_BTN_W = 44;
 constexpr int16_t EXIT_BTN_H = 18;
+constexpr int16_t EXIT_BTN_X = EXIT_SCREEN_W - 48;  // 4 px da borda direita
+constexpr int16_t EXIT_BTN_Y = EXIT_SCREEN_H - 22;  // 4 px da borda de baixo
 constexpr int16_t EXIT_HIT_PAD = 6;   // area de toque um pouco maior que o desenho
-constexpr int16_t EXIT_SCREEN_W = 320;
-constexpr int16_t EXIT_SCREEN_H = 240;
 
 // Toque dentro do retangulo (com margem extra), limitado a uma tela sw x sh.
 inline bool rect_hit_wh(uint16_t x, uint16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh,
@@ -25,7 +26,7 @@ inline bool rect_hit_wh(uint16_t x, uint16_t y, int16_t rx, int16_t ry, int16_t 
     return x >= x0 && x <= x1 && y >= y0 && y <= y1;
 }
 
-// Mesma coisa na tela do launcher (320x240).
+// Mesma coisa na tela do launcher (SCREEN_W x SCREEN_H).
 inline bool rect_hit(uint16_t x, uint16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t pad) {
     return rect_hit_wh(x, y, rx, ry, rw, rh, pad, EXIT_SCREEN_W, EXIT_SCREEN_H);
 }

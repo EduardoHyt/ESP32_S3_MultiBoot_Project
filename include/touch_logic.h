@@ -49,6 +49,12 @@ inline TouchPoint xpt_map(uint16_t rawX, uint16_t rawY, const XptCal& c) {
     return {x, y};
 }
 
+// Tela em pe (rotacao 0, 240x320). A calibracao (XPT_CAL_*) foi medida deitada (rotacao 1);
+// no ST7789 a rotacao 1 e MX|MV, entao x_deitado = y_em_pe e y_deitado = 239 - x_em_pe.
+inline TouchPoint xpt_to_portrait(TouchPoint p) {
+    return {(uint16_t)(TOUCH_SCREEN_MAX_Y - p.y), p.x};
+}
+
 // Calibracao a partir de 4 toques nas cruzes TL, TR, BL, BR, que ficam a XPT_CAL_MARGIN px
 // das bordas. Descobre se os eixos estao trocados/invertidos e estende os limites ate a borda.
 constexpr int16_t XPT_CAL_MARGIN = 10;

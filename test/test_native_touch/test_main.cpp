@@ -30,6 +30,13 @@ void test_xpt_map_no_swap() {
     XptCal c = {200, 3800, 300, 3700, false, false, false};
     assert_point(319, 0, xpt_map(3800, 300, c));
 }
+// Em pe: x_deitado = y_em_pe, y_deitado = 239 - x_em_pe
+void test_xpt_to_portrait() {
+    assert_point(239, 0, xpt_to_portrait({0, 0}));      // canto sup. esq. deitado -> sup. dir. em pe
+    assert_point(0, 319, xpt_to_portrait({319, 239}));  // inf. dir. deitado -> inf. esq. em pe
+    assert_point(0, 0, xpt_to_portrait({0, 239}));
+    assert_point(239, 319, xpt_to_portrait({319, 0}));
+}
 void test_xpt_scale_bad_cal() { TEST_ASSERT_EQUAL_UINT16(0, xpt_scale(2000, 3000, 3000, 319)); }
 void test_xpt_classify() {
     TEST_ASSERT_TRUE(xpt_classify(0, 2000, 2000) == TouchSample::Up);
@@ -198,6 +205,7 @@ int main() {
     RUN_TEST(test_xpt_map_clamps_out_of_range);
     RUN_TEST(test_xpt_map_invert);
     RUN_TEST(test_xpt_map_no_swap);
+    RUN_TEST(test_xpt_to_portrait);
     RUN_TEST(test_xpt_scale_bad_cal);
     RUN_TEST(test_xpt_classify);
     RUN_TEST(test_xpt_classify_no_chip);

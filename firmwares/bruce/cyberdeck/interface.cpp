@@ -83,7 +83,7 @@ void _setup_gpio() {
     bruceConfigPins.rfRx = CD_CC1101_GDO0;
     bruceConfigPins.irTx = 38;
     bruceConfigPins.irRx = 39;
-    bruceConfigPins.rotation = 1;
+    bruceConfigPins.rotation = 0; // em pe (retrato 240x320), igual ao Marauder
     bruceConfigPins.uart_bus = {(gpio_num_t)44, (gpio_num_t)43}; // rx, tx
     bruceConfigPins.gps_bus = {(gpio_num_t)44, (gpio_num_t)43};  // rx, tx
     bruceConfigPins.badusb_bus = {(gpio_num_t)44, (gpio_num_t)43};
@@ -127,7 +127,8 @@ void _setup_gpio() {
 
 // Calibracao do launcher (include/xpt2046.h, XPT_CAL_*). No CYD28 o xraw e o canal 0x90 e o
 // yraw o 0xD0: o inverso da TFT_eSPI, entao o XPT_CAL_SWAP_XY=1 do launcher vira "sem troca"
-// aqui e a rotacao 1 do touchCfg() nao gira nada. r=0: sem troca e sem inversao.
+// aqui. r=0: sem troca e sem inversao (deitado, 320x240). Em pe (rotacao 0) o touchCfg()
+// troca os eixos e espelha o X: x = 240 - y_deitado, y = x_deitado, que e a rotacao 0 do ST7789.
 #define CD_TOUCH_X0 142
 #define CD_TOUCH_X1 3805
 #define CD_TOUCH_Y0 206
@@ -184,7 +185,7 @@ void InputHandler(void) {
         BruceTouchPoint t{};
         bool down = hal_touch_read(touchCfg(), t);
         // "sair": dedo parado ~1 s no canto inferior direito -> reinicia no launcher.
-        launcher_exit_hold(down, (uint16_t)t.x, (uint16_t)t.y, millis());
+        launcher_exit_hold_wh(down, (uint16_t)t.x, (uint16_t)t.y, millis(), tft.width(), tft.height());
         if (down) {
             tm = millis();
             if (!hal_touch_apply(t)) return;

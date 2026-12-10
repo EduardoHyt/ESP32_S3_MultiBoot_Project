@@ -33,12 +33,17 @@
 namespace xpt2046_detail {
 inline TFT_eSPI*& tft() { static TFT_eSPI* t = nullptr; return t; }
 inline TapDetector& tap() { static TapDetector d; return d; }
+// true: tela em pe (rotacao 0). A tela de calibracao (-DTOUCH_DEBUG) usa a rotacao 1.
+inline bool& portrait() { static bool p = true; return p; }
 inline XptCal& cal() {
     static XptCal c = {XPT_CAL_X_MIN, XPT_CAL_X_MAX, XPT_CAL_Y_MIN, XPT_CAL_Y_MAX,
                        XPT_CAL_SWAP_XY != 0, XPT_CAL_INVERT_X != 0, XPT_CAL_INVERT_Y != 0};
     return c;
 }
 }  // namespace xpt2046_detail
+
+// Coordenadas da tela em pe (padrao) ou deitada (so a tela de calibracao).
+inline void xpt2046_set_portrait(bool p) { xpt2046_detail::portrait() = p; }
 
 // Troca a calibracao em uso (tela de calibracao). O padrao vem de XPT_CAL_*.
 inline void xpt2046_set_cal(const XptCal& c) { xpt2046_detail::cal() = c; }
@@ -66,7 +71,7 @@ inline bool xpt2046_begin(TFT_eSPI& tft) {
     return ok;
 }
 
-// Up, Down (x/y na rotacao 1, 320x240) ou Error. A pressao e lida antes e depois da
+// Up, Down (x/y na tela em pe, 240x320; deitada so na calibracao) ou Error. A pressao e lida antes e depois da
 // posicao: se o dedo saiu no meio, a posicao lida e lixo e conta como Up.
 inline TouchSample xpt2046_sample(uint16_t* x, uint16_t* y) {
     uint16_t rx = 0, ry = 0;
@@ -75,6 +80,7 @@ inline TouchSample xpt2046_sample(uint16_t* x, uint16_t* y) {
     if (xpt_classify(xpt2046_detail::tft()->getTouchRawZ(), rx, ry) != TouchSample::Down)
         return TouchSample::Up;
     TouchPoint p = xpt_map(rx, ry, xpt2046_detail::cal());
+    if (xpt2046_detail::portrait()) p = xpt_to_portrait(p);
     *x = p.x;
     *y = p.y;
     return TouchSample::Down;

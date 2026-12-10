@@ -12,7 +12,7 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
 - SDInterface.cpp: SD no mesmo SPIClass da tela (TFT_eSPI::getSPIinstance) e atualizacao pelo
   SD desligada (runUpdate). Ela grava na particao OTA seguinte a do Marauder (app3 -> app4),
   que nao e dele; atualize pelo PC (flash_firmwares.py).
-- Copia exit_logic.h, launcher_exit.h e cyberdeck_exit.h para o sketch.
+- Copia exit_logic.h, launcher_exit.h, screen_layout.h e cyberdeck_exit.h para o sketch.
 Idempotente: rodar de novo nao duplica nada.
 """
 import io
@@ -185,7 +185,7 @@ def main():
         (SD_BEGIN_OLD, SD_BEGIN_NEW, False),
         (SD_UPDATE_OLD, SD_UPDATE_NEW, False),
     ])
-    for name in ("exit_logic.h", "launcher_exit.h"):
+    for name in ("exit_logic.h", "launcher_exit.h", "screen_layout.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyberdeck_exit.h"), sketch)
     print("Marauder preparado para o Cyber-Deck")
