@@ -3,23 +3,27 @@
 Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
 
 - configs.h: MARAUDER_CYBERDECK herda o layout da CYD 2.8" (MARAUDER_CYD_GUITION, tela em pe
-  240x320) e sobrescreve no fim do arquivo so o que muda (touch FT6336, I2C, GPS, SD, LED),
-  no mesmo padrao que o proprio Marauder usa para a Waveshare C5 3.5.
-- ft6336.h e loop() do .ino: "sair" por toque longo no canto inferior direito e por botao fisico
-  (GPIO 4), via launcher_exit.h / cyberdeck_exit.h.
-- SDInterface.cpp: desliga a atualizacao pelo SD (runUpdate). Ela grava na particao OTA
-  seguinte a do Marauder (app3 -> app4), que nao e dele; atualize pelo PC (flash_firmwares.py).
+  240x320) e sobrescreve no fim do arquivo so o que muda (I2C, GPS, SD, LED), no mesmo padrao
+  que o proprio Marauder usa para a Waveshare C5 3.5.
+- Display.cpp: touch resistivo XPT2046 pelo TFT_eSPI (como a Guition), com a calibracao do
+  launcher (XPT_CAL_* de include/xpt2046.h) convertida para o setTouch; e o "sair" por toque
+  longo no canto inferior direito e pelo botao fisico (GPIO 4), via cyberdeck_exit.h.
+- loop() do .ino: tambem le o botao fisico.
+- SDInterface.cpp: SD no mesmo SPIClass da tela (TFT_eSPI::getSPIinstance) e atualizacao pelo
+  SD desligada (runUpdate). Ela grava na particao OTA seguinte a do Marauder (app3 -> app4),
+  que nao e dele; atualize pelo PC (flash_firmwares.py).
 - Copia exit_logic.h, launcher_exit.h e cyberdeck_exit.h para o sketch.
 Idempotente: rodar de novo nao duplica nada.
 """
 import io
 import os
+import re
 import shutil
 import sys
 
 MARK = "MARAUDER_CYBERDECK"
 
-ALIAS = """  // Cyber-Deck (multi-boot): ESP32-S3 N16R8 + ILI9341 2.8" + FT6336. Herda o layout da
+ALIAS = """  // Cyber-Deck (multi-boot): ESP32-S3 N16R8 + ST7789 2.8" + XPT2046. Herda o layout da
   // CYD 2.8" (tela em pe 240x320) e sobrescreve os pinos no fim deste arquivo.
   //#define MARAUDER_CYBERDECK
   #ifdef MARAUDER_CYBERDECK
@@ -36,20 +40,16 @@ OVERRIDE = """
 #ifdef MARAUDER_CYBERDECK_OVERRIDE
   #undef HARDWARE_NAME
   #define HARDWARE_NAME "Cyber-Deck"
-  // LED RGB da CYD usa 4/16/17; aqui 16 e o GDO0 do CC1101 e 17 o INT do touch.
+  // LED RGB da CYD usa 4/16/17; aqui 4 e o botao de sair e 16 o GDO0 do CC1101.
   #ifdef HAS_FLIPPER_LED
     #undef HAS_FLIPPER_LED
   #endif
-  // Touch capacitivo FT6336 no I2C compartilhado com o PN532.
-  #define HAS_CAP_TOUCH
+  // Touch XPT2046 pelo TFT_eSPI (TOUCH_CS no User_Setup_cyberdeck.h), como na Guition.
+  // I2C (PN532).
   #undef I2C_SDA
   #undef I2C_SCL
   #define I2C_SDA 8
   #define I2C_SCL 18
-  #define CTP_SDA 8
-  #define CTP_SCL 18
-  #define CTP_RST 2
-  #define CTP_INT 17
   // GPS NEO-M8N: placa transmite no 43 e recebe no 44.
   #undef GPS_TX
   #undef GPS_RX
@@ -66,45 +66,62 @@ OVERRIDE = """
 #endif
 """
 
-FT_OLD = """    uint8_t data[7];
-    if (!_ft6336_read(FT6336_TD_STATUS, data, 7)) return -1;
-    if ((data[0] & 0x0F) == 0) return 0;
-    *raw_x = ((uint16_t)(data[1] & 0x0F) << 8) | data[2];
-    *raw_y = ((uint16_t)(data[3] & 0x0F) << 8) | data[4];
-    return 1;
-#endif"""
+# Display.cpp: o "sair" junto da leitura do touch (coordenadas ja na rotacao da tela).
+DISP_INC_OLD = '#include "Display.h"\n'
+DISP_INC_NEW = '#include "Display.h"\n#include "cyberdeck_exit.h"\n'
+TOUCH_OLD = "        return this->tft.getTouch(x, y, threshold);\n"
+TOUCH_NEW = """        #ifdef MARAUDER_CYBERDECK
+        {
+          // Cyber-Deck: segurar ~1 s no canto inferior direito volta ao launcher.
+          CYBERDECK_EXIT_BUTTON();
+          uint8_t touched = this->tft.getTouch(x, y, threshold);
+          launcher_exit_hold_wh(touched != 0, *x, *y, millis(), this->tft.width(), this->tft.height());
+          return touched;
+        }
+        #else
+        return this->tft.getTouch(x, y, threshold);
+        #endif
+"""
+# setCalData: primeira opcao das listas de retrato e de paisagem (a TFT_DIY da Guition vem depois).
+CAL_PORTRAIT_OLD = "      #ifdef TFT_SHIELD\n        uint16_t calData[5] = { 275, 3494, 361, 3528, 4 };"
+CAL_LANDSCAPE_OLD = "      #ifdef TFT_SHIELD\n        uint16_t calData[5] = { 391, 3491, 266, 3505, 7 };"
 
-FT_NEW = """    CYBERDECK_EXIT_BUTTON();
-    uint8_t data[7];
-    if (!_ft6336_read(FT6336_TD_STATUS, data, 7)) return -1;
-    if ((data[0] & 0x0F) == 0) {
-        CYBERDECK_EXIT_HOLD(false, 0, 0);
-        return 0;
-    }
-    *raw_x = ((uint16_t)(data[1] & 0x0F) << 8) | data[2];
-    *raw_y = ((uint16_t)(data[3] & 0x0F) << 8) | data[4];
-    CYBERDECK_EXIT_HOLD(true, *raw_x, *raw_y);
-    return 1;
-#endif"""
 
-FT_HOOK = """#include <Wire.h>
-#include "ws_c5_exio.h"
+def cal_new(old, values):
+    return ("      #if defined(MARAUDER_CYBERDECK)\n"
+            "        uint16_t calData[5] = { %d, %d, %d, %d, %d };  // Cyber-Deck: XPT_CAL_* do launcher\n"
+            "      #elif defined(TFT_SHIELD)" % values) + old[len("      #ifdef TFT_SHIELD"):]
 
-// Cyber-Deck: segurar ~1 s no canto inferior direito volta ao launcher do multi-boot.
-// Coordenadas cruas do painel = tela em pe (rotacao 0, 240x320), que o Marauder usa.
-// O botao fisico (cyberdeck_exit.h) tambem e lido no loop() do esp32_marauder.ino.
-#include "cyberdeck_exit.h"
-#ifdef MARAUDER_CYBERDECK
-  #define CYBERDECK_EXIT_HOLD(down, x, y) launcher_exit_hold_wh((down), (x), (y), millis(), TFT_WIDTH, TFT_HEIGHT)
-#else
-  #define CYBERDECK_EXIT_HOLD(down, x, y)
-#endif"""
+
+def touch_cal(include):
+    """XPT_CAL_* do launcher (rotacao 1, 320x240) -> setTouch do TFT_eSPI em retrato e paisagem.
+
+    O launcher le os mesmos valores crus do TFT_eSPI (getTouchRaw). Formato do setTouch:
+    {x0, faixa x, y0, faixa y, bit0 = usa o Y cru para a tela X, bit1 = inverte X, bit2 = inverte Y}.
+    Retrato (rotacao 0) = paisagem girada: px = 239 - ly, py = lx."""
+    text = io.open(os.path.join(include, "xpt2046.h"), encoding="utf-8").read()
+
+    def v(name):
+        return int(re.search(r"#define XPT_CAL_%s\s+(\d+)" % name, text).group(1))
+
+    x0, x1, y0, y1 = v("X_MIN"), v("X_MAX"), v("Y_MIN"), v("Y_MAX")
+    swap, inv_x, inv_y = v("SWAP_XY") != 0, v("INVERT_X") != 0, v("INVERT_Y") != 0
+    landscape = (x0, x1 - x0, y0, y1 - y0, int(swap) | int(inv_x) << 1 | int(inv_y) << 2)
+    portrait = (y0, y1 - y0, x0, x1 - x0, int(not swap) | int(not inv_y) << 1 | int(inv_x) << 2)
+    return portrait, landscape
+
 
 # loop() do Marauder: le o botao fisico mesmo sem touch (trechos de esp32_marauder.ino)
 INO_INCLUDE_OLD = '#include "configs.h"\n'
 INO_INCLUDE_NEW = '#include "configs.h"\n#include "cyberdeck_exit.h"\n'
 INO_LOOP_OLD = "void loop()\n{\n  currentTime = millis();"
 INO_LOOP_NEW = "void loop()\n{\n  CYBERDECK_EXIT_BUTTON();\n  currentTime = millis();"
+
+# SD no SPIClass da tela: um 2o begin nos mesmos pinos (SPI global) derruba o barramento
+SD_BEGIN_OLD = "    #else\n      if (!SD.begin(SD_CS)) {\n"
+SD_BEGIN_NEW = ("    #elif defined(MARAUDER_CYBERDECK)\n"
+                "      // Cyber-Deck: mesmo SPI da tela (o SPI global nos mesmos pinos derrubaria o barramento)\n"
+                "      if (!SD.begin(SD_CS, TFT_eSPI::getSPIinstance())) {\n") + SD_BEGIN_OLD
 
 # SDInterface::runUpdate: sai antes de abrir o .bin (o menu cai em "update falhou", que tem voltar).
 SD_UPDATE_OLD = "void SDInterface::runUpdate(String file_name) {\n"
@@ -149,13 +166,13 @@ def main():
         ("  //// END BOARD TARGETS", ALIAS, False),
         ("\n#endif\n", OVERRIDE, True),
     ])
-    s = io.open(os.path.join(sketch, "ft6336.h"), encoding="utf-8").read()
-    if "CYBERDECK_EXIT_BUTTON" not in s:
-        for old, new in [('#include <Wire.h>\n#include "ws_c5_exio.h"', FT_HOOK), (FT_OLD, FT_NEW)]:
-            if old not in s:
-                raise SystemExit("trecho nao encontrado em ft6336.h: %r" % old[:60])
-            s = s.replace(old, new, 1)
-        io.open(os.path.join(sketch, "ft6336.h"), "w", encoding="utf-8", newline="\n").write(s)
+    portrait, landscape = touch_cal(include)
+    patch_file(os.path.join(sketch, "Display.cpp"), [
+        (DISP_INC_OLD, DISP_INC_NEW, False),
+        (TOUCH_OLD, TOUCH_NEW, False),
+        (CAL_PORTRAIT_OLD, cal_new(CAL_PORTRAIT_OLD, portrait), False),
+        (CAL_LANDSCAPE_OLD, cal_new(CAL_LANDSCAPE_OLD, landscape), False),
+    ])
     ino_path = os.path.join(sketch, "esp32_marauder.ino")
     ino = io.open(ino_path, encoding="utf-8").read()
     if "cyberdeck_exit.h" not in ino:
@@ -164,7 +181,10 @@ def main():
                 raise SystemExit("trecho nao encontrado em esp32_marauder.ino: %r" % old[:60])
             ino = ino.replace(old, new, 1)
         io.open(ino_path, "w", encoding="utf-8", newline="\n").write(ino)
-    patch_file(os.path.join(sketch, "SDInterface.cpp"), [(SD_UPDATE_OLD, SD_UPDATE_NEW, False)])
+    patch_file(os.path.join(sketch, "SDInterface.cpp"), [
+        (SD_BEGIN_OLD, SD_BEGIN_NEW, False),
+        (SD_UPDATE_OLD, SD_UPDATE_NEW, False),
+    ])
     for name in ("exit_logic.h", "launcher_exit.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))
     shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cyberdeck_exit.h"), sketch)

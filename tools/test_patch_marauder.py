@@ -16,9 +16,12 @@ import patch_marauder as pm  # noqa: E402
 
 INCLUDE = os.path.join(PROJ, "include")
 
-# Inicio literal do SDInterface::runUpdate no Marauder v1.21.0 (commit d9197cf).
+# Trechos literais do SDInterface.cpp no Marauder v1.21.0 (commit d9197cf).
 SD_FAKE = (
     '#include "SDInterface.h"\n\n'
+    "bool SDInterface::initSD() {\n"
+    "    #elif defined(HAS_C5_SD)\n      if (!SD.begin(SD_CS, *_spi)) {\n"
+    "    #else\n      if (!SD.begin(SD_CS)) {\n    #endif\n  }\n}\n\n"
     "void SDInterface::runUpdate(String file_name) {\n"
     '  if (file_name == "")\n'
     '    file_name = "/update.bin";\n\n'
@@ -29,7 +32,14 @@ SD_FAKE = (
 
 FAKE = {
     "configs.h": "#ifndef configs_h\n  //// END BOARD TARGETS\n#endif\n",
-    "ft6336.h": '#include <Wire.h>\n#include "ws_c5_exio.h"\n\n' + pm.FT_OLD + "\n",
+    "Display.cpp": (
+        '#include "Display.h"\n#include "BootSplashBitmap.h"\n\n'
+        "uint8_t Display::updateTouch(uint16_t *x, uint16_t *y, uint16_t threshold) {\n"
+        "      #elif !defined(HAS_CYD_TOUCH)\n" + pm.TOUCH_OLD + "      #endif\n}\n"
+        "void Display::setCalData(bool landscape) {\n    if (!landscape) {\n"
+        + pm.CAL_PORTRAIT_OLD + "\n      #elif defined(TFT_DIY)\n      #endif\n    }\n    else {\n"
+        + pm.CAL_LANDSCAPE_OLD + "\n      #endif\n    }\n}\n"
+    ),
     "esp32_marauder.ino": pm.INO_INCLUDE_OLD + "\n" + pm.INO_LOOP_OLD + "\n}\n",
     "SDInterface.cpp": SD_FAKE,
 }
@@ -62,6 +72,44 @@ class TestPatchMarauder(unittest.TestCase):
         self.assertLess(guarda, corpo.index("SD.open"))   # antes de abrir o arquivo
         self.assertLess(corpo.index("return;"), corpo.index("Update.begin"))
         self.assertIn("app4", s)                         # o comentario explica o motivo
+
+    def test_touch_xpt2046_com_calibracao_do_launcher(self):
+        self.run_patch()
+        d = self.read("Display.cpp")
+        self.assertIn('#include "cyberdeck_exit.h"', d)
+        # XPT_CAL_* do launcher (142..3805 / 206..3781, eixos trocados) em retrato e paisagem
+        self.assertEqual(pm.touch_cal(INCLUDE), ((206, 3575, 142, 3663, 2), (142, 3663, 206, 3575, 1)))
+        self.assertIn("uint16_t calData[5] = { 206, 3575, 142, 3663, 2 };", d)
+        self.assertIn("uint16_t calData[5] = { 142, 3663, 206, 3575, 1 };", d)
+        # a opcao do Cyber-Deck vem antes da TFT_DIY que a Guition define
+        self.assertLess(d.index("{ 206, 3575"), d.index("defined(TFT_DIY)"))
+        self.assertEqual(d.count("#elif defined(TFT_SHIELD)"), 2)
+
+    def test_sair_na_leitura_do_touch(self):
+        self.run_patch()
+        d = self.read("Display.cpp")
+        corpo = d.split("#ifdef MARAUDER_CYBERDECK", 1)[1].split("#else", 1)[0]
+        self.assertIn("CYBERDECK_EXIT_BUTTON();", corpo)
+        self.assertIn("launcher_exit_hold_wh(touched != 0, *x, *y, millis(), "
+                      "this->tft.width(), this->tft.height());", corpo)
+        self.assertIn("return touched;", corpo)
+
+    def test_sd_no_spi_da_tela(self):
+        self.run_patch()
+        s = self.read("SDInterface.cpp")
+        cd = s.index("#elif defined(MARAUDER_CYBERDECK)")
+        self.assertLess(s.index("defined(HAS_C5_SD)"), cd)
+        self.assertLess(cd, s.index("if (!SD.begin(SD_CS)) {"))
+        self.assertIn("if (!SD.begin(SD_CS, TFT_eSPI::getSPIinstance())) {", s)
+
+    def test_setup_da_tela(self):
+        with io.open(os.path.join(PROJ, "firmwares", "marauder", "User_Setup_cyberdeck.h"),
+                     encoding="utf-8") as f:
+            u = f.read()
+        for linha in ("#define ST7789_DRIVER", "#define TFT_INVERSION_OFF",
+                      "#define TFT_RGB_ORDER TFT_BGR", "#define TOUCH_CS 2"):
+            self.assertIn(linha, u)
+        self.assertNotIn("ILI9341_DRIVER", u)
 
     def test_idempotente(self):
         self.run_patch()

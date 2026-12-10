@@ -9,6 +9,11 @@ BRUCE_COMMIT=2b6ba4d490bfcf94ce2574c6154537dbd5838c3d   # main em 2026-11-12, us
 PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${1:-$HOME/fw/bruce}"
 PIO="${PIO:-$HOME/.local/bin/pio}"
+# Windows: o pio do PlatformIO fica no penv
+[ -x "$PIO" ] || PIO="$HOME/.platformio/penv/Scripts/pio.exe"
+# o python3 do Windows pode ser o atalho da Store (nao roda): testa de verdade
+PY="${PY:-python3}"
+"$PY" -c "" >/dev/null 2>&1 || PY="$HOME/.platformio/penv/Scripts/python.exe"
 
 if [ ! -d "$DIR/.git" ]; then
     mkdir -p "$(dirname "$DIR")"
@@ -22,6 +27,11 @@ git -C "$DIR" submodule update --init --recursive --depth 1
 mkdir -p "$DIR/boards/cyberdeck"
 cp "$PROJ"/firmwares/bruce/cyberdeck/* "$DIR/boards/cyberdeck/"
 cp "$PROJ/include/exit_logic.h" "$PROJ/include/launcher_exit.h" "$DIR/boards/cyberdeck/"
+
+# Ajustes no codigo do Bruce (Low RAM falso do BLE); idempotente
+# parte do zero a cada build (o patch muda entre versoes do projeto)
+git -C "$DIR" checkout -q -- src/core/radio_mem.h
+"$PY" "$PROJ/firmwares/bruce/patch_bruce.py" "$DIR"
 
 cd "$DIR"
 # No Windows (Git Bash) o ESP-IDF do pioarduino recusa rodar com MSYSTEM definido
