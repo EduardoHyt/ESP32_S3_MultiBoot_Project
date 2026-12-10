@@ -27,5 +27,11 @@ class BruceTouchCalTest(unittest.TestCase):
         self.assertEqual(bruce["Y1"], launcher["Y_MAX"])
 
 
+    def test_joystick_nos_pinos_do_launcher(self):
+        pins = defines("include/pinout_config.h", "PIN_JOY_")
+        bruce = defines("firmwares/bruce/cyberdeck/interface.cpp", "CD_JOY_")
+        self.assertEqual(bruce, pins)
+
+
 if __name__ == "__main__":
     unittest.main()

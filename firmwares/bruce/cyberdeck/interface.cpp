@@ -31,6 +31,7 @@
 #include <esp_heap_caps.h>
 #include <nvs.h>
 
+#include "joystick_logic.h"
 #include "launcher_exit.h"
 
 #define CD_SCK 12
@@ -45,6 +46,13 @@
 #define CD_I2C_SCL 18
 #define CD_TOUCH_CS CYD28_TouchR_CS
 #define CD_BTN_PIN 0 // BOOT da DevKit
+// Joystick 5D (mesmos pinos do launcher, include/pinout_config.h). O RST do modulo e o
+// GPIO 4 (EXIT_BUTTON_PIN): toque rapido = voltar, segurado ~1 s = launcher.
+#define CD_JOY_UP 40
+#define CD_JOY_DOWN 41
+#define CD_JOY_LEFT 42
+#define CD_JOY_RIGHT 47
+#define CD_JOY_MID 48
 #define CD_BTN_ACT LOW
 
 static DeviceTouch touchCfg() {
@@ -70,6 +78,7 @@ void _setup_gpio() {
     }
 
     pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP); // botao "sair" externo (GPIO 4 para GND)
+    for (int p : {CD_JOY_UP, CD_JOY_DOWN, CD_JOY_LEFT, CD_JOY_RIGHT, CD_JOY_MID}) pinMode(p, INPUT_PULLUP);
 
     // malloc comum de 128 B para cima vai para a PSRAM (o padrao do core e 4 KB). Sem isso,
     // alocacoes pequenas do menu picavam o maior bloco DMA interno (69 KB -> 32 KB) e o
@@ -169,9 +178,37 @@ void _post_setup_gpio() {
 
 void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
 
+// Joystick -> comandos do Bruce. So Prev/Next (sem Up/Down juntos: varias telas aceitam os
+// dois e andariam duas vezes). Cima/baixo segurados repetem (joy_update).
+static void cdJoystick() {
+    static JoyState js;
+    uint8_t m = 0;
+    if (digitalRead(CD_JOY_UP) == LOW) m |= JOY_UP;
+    if (digitalRead(CD_JOY_DOWN) == LOW) m |= JOY_DOWN;
+    if (digitalRead(CD_JOY_LEFT) == LOW) m |= JOY_LEFT;
+    if (digitalRead(CD_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
+    if (digitalRead(CD_JOY_MID) == LOW) m |= JOY_MID;
+    if (digitalRead(EXIT_BUTTON_PIN) == LOW) m |= JOY_BACK;
+    JoyEvent e = joy_update(js, m, millis());
+    if (e == JoyEvent::None) return;
+    if (wakeUpScreen()) return;  // o 1o toque so acende a tela
+    AnyKeyPress = true;
+    switch (e) {
+        case JoyEvent::Up:
+        case JoyEvent::Left: PrevPress = true; break;
+        case JoyEvent::Down:
+        case JoyEvent::Right: NextPress = true; break;
+        case JoyEvent::Select: SelPress = true; break;
+        case JoyEvent::Back: EscPress = true; break;
+        default: break;
+    }
+}
+
 void InputHandler(void) {
     static long tm = 0;
     static uint32_t touchRetry = 0;
+
+    cdJoystick();
 
     if (!cdTouchOk && millis() - touchRetry > 1000) {
         touchRetry = millis();

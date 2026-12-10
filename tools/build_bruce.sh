@@ -26,7 +26,7 @@ git -C "$DIR" submodule update --init --recursive --depth 1
 # Placa Cyber-Deck + cabecalhos do "sair" do launcher
 mkdir -p "$DIR/boards/cyberdeck"
 cp "$PROJ"/firmwares/bruce/cyberdeck/* "$DIR/boards/cyberdeck/"
-cp "$PROJ/include/exit_logic.h" "$PROJ/include/launcher_exit.h" "$PROJ/include/screen_layout.h" "$DIR/boards/cyberdeck/"
+cp "$PROJ/include/exit_logic.h" "$PROJ/include/launcher_exit.h" "$PROJ/include/screen_layout.h" "$PROJ/include/joystick_logic.h" "$DIR/boards/cyberdeck/"
 
 # Ajustes no codigo do Bruce (Low RAM falso do BLE); idempotente
 # parte do zero a cada build (o patch muda entre versoes do projeto)
