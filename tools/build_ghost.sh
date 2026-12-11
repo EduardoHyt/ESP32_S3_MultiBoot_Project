@@ -22,6 +22,9 @@ case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) WIN=1; PY=python ;;
     *) WIN=0; PY=python3 ;;
 esac
+# No Windows o "python" pode ser o atalho da Microsoft Store (so abre a loja); cai no
+# Python do PlatformIO. So e usado para rodar o patch_ghost.py (o build usa o idf.py).
+"$PY" -c "" >/dev/null 2>&1 || PY="$HOME/.platformio/penv/Scripts/python.exe"
 # Caminhos longos do Ghost estouram o limite do Windows sem core.longpaths
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.longpaths GIT_CONFIG_VALUE_0=true
 

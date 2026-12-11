@@ -24,6 +24,10 @@ FAKE = {
     ),
     "main/main.c": (
         '#include "sdkconfig.h"\n#include "boot_banner_text.h"\n\n'
+        "static void deferred_sd_init_task(void *arg) {\n"
+        "    // only need enough time for splash_create to render the progress bar.\n"
+        "    vTaskDelay(pdMS_TO_TICKS(200));\n"
+        '    ESP_LOGI(TAG, "Deferred SD Card init starting");\n}\n\n'
         "void app_main(void) {\n#if defined(CONFIG_IDF_TARGET_ESP32)\n#endif\n}\n"
     ),
     "main/managers/display_manager.c": (
@@ -44,6 +48,17 @@ FAKE = {
         "#ifndef OTA_MANAGER_H\n#define OTA_MANAGER_H\n"
         "#define GHOSTESP_OTA_SUPPORTED (CONFIG_ESPTOOLPY_FLASHSIZE_8MB || CONFIG_ESPTOOLPY_FLASHSIZE_16MB)\n"
         "#endif\n"
+    ),
+    "components/lvgl_esp32_drivers/lvgl_spi_conf.h": (
+        "  #if defined(CONFIG_USE_ENCODER)\n    #define SPI_TFT_SPI_MODE (0)\n  #else\n"
+        "    #define SPI_TFT_SPI_MODE (2)\n  #endif\n"
+    ),
+    "components/lvgl_esp32_drivers/lvgl_tft/st7789.c": (
+        "        {ST7789_LCMCTRL, {0x2c}, 1},\n"
+        "        {ST7789_LCMCTRL, {0x26}, 1},\n"
+        "    uint8_t data[] =\n    {\n#if defined(CONFIG_CROWPANEL_ADVANCE_SMALL_SPI_LCD)\n"
+        "    0x00, 0xC0, 0xA0, 0x60\n#elif CONFIG_LV_PREDEFINED_DISPLAY_TTGO\n"
+        "\t0x60, 0xA0, 0x00, 0xC0\n#else\n\t0xC0, 0x00, 0x60, 0xA0\n#endif\n    };\n"
     ),
 }
 
@@ -84,8 +99,7 @@ class PatchGhostTest(unittest.TestCase):
         main_c = read(self.root, "main/main.c")
         self.assertIn('#include "cyberdeck/cyberdeck_exit.h"', main_c)
         self.assertIn("void app_main(void) {\n    cyberdeck_exit_button_task_start();", main_c)
-        # o Ghost nao aciona o RST do FT6336: o pulso vem logo depois, antes do init da tela
-        self.assertRegex(main_c, r"cyberdeck_exit_button_task_start\(\);[^\n]*\n    cyberdeck_touch_reset\(\);")
+        self.assertNotIn("cyberdeck_touch_reset", main_c)  # o GPIO 2 agora e o T_CS do XPT2046
         disp = read(self.root, "main/managers/display_manager.c")
         self.assertIn('#include "../cyberdeck/cyberdeck_exit.h"', disp)
         self.assertIn(
@@ -105,6 +119,39 @@ class PatchGhostTest(unittest.TestCase):
         hdr = read(self.root, "include/managers/ota_manager.h")
         self.assertIn("#define GHOSTESP_OTA_SUPPORTED 0", hdr)
         self.assertNotIn("CONFIG_ESPTOOLPY_FLASHSIZE_16MB)", hdr)
+
+    def test_sd_skipped_at_boot(self):
+        """O SD nao e montado no boot: a tarefa pula logo apos o delay inicial."""
+        patch_ghost.patch(self.root, INCLUDE)
+        main_c = read(self.root, "main/main.c")
+        skip = main_c.index('SD init skipped (Cyber-Deck')
+        start = main_c.index('"Deferred SD Card init starting"')
+        self.assertLess(skip, start)  # o skip vem antes do init real
+        self.assertIn("boot_status_signal_completion();", main_c)
+        self.assertIn("vTaskDelete(NULL);", main_c[skip:start])
+
+    def test_st7789_bgr(self):
+        """So a tabela generica (a do Cyber-Deck) ganha o bit BGR; indice 1 = 0x08, o em pe do launcher."""
+        patch_ghost.patch(self.root, INCLUDE)
+        src = read(self.root, "components/lvgl_esp32_drivers/lvgl_tft/st7789.c")
+        self.assertIn("#else\n\t0xC8, 0x08, 0x68, 0xA8", src)
+        self.assertIn("0x00, 0xC0, 0xA0, 0x60", src)
+        self.assertIn("\t0x60, 0xA0, 0x00, 0xC0", src)
+
+    def test_st7789_lcmctrl(self):
+        """LCMCTRL 0x0C, como o launcher: o 0x26 do Ghost inverte a troca de eixos (XMV)."""
+        patch_ghost.patch(self.root, INCLUDE)
+        src = read(self.root, "components/lvgl_esp32_drivers/lvgl_tft/st7789.c")
+        self.assertIn("{ST7789_LCMCTRL, {0x0C}, 1}", src)
+        self.assertNotIn("{ST7789_LCMCTRL, {0x26}, 1}", src)
+        self.assertIn("{ST7789_LCMCTRL, {0x2c}, 1}", src)  # tabela de outra placa
+
+    def test_st7789_spi_mode(self):
+        """SPI modo 3, como o TFT_eSPI do launcher usa no ST7789 (o Ghost usa o 2)."""
+        patch_ghost.patch(self.root, INCLUDE)
+        src = read(self.root, "components/lvgl_esp32_drivers/lvgl_spi_conf.h")
+        self.assertIn("#define SPI_TFT_SPI_MODE (3)", src)
+        self.assertNotIn("#define SPI_TFT_SPI_MODE (2)", src)
 
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
@@ -168,24 +215,6 @@ class BridgeSourceTest(unittest.TestCase):
         self.assertGreaterEqual(int(m.group(2)), 5)
 
 
-class TouchResetSourceTest(unittest.TestCase):
-    """O pulso de RST do touch usa o mesmo pino do launcher e termina em nivel alto."""
-
-    def test_touch_reset_pulses_rst_pin(self):
-        with open(os.path.join(PROJ, "firmwares", "ghost", "cyberdeck_exit.cpp"), encoding="utf-8") as f:
-            src = f.read()
-        with open(os.path.join(PROJ, "include", "pinout_config.h"), encoding="utf-8") as f:
-            rst = int(re.search(r"#define PIN_TOUCH_RST\s+(\d+)", f.read()).group(1))
-        m = re.search(r"#define CYBERDECK_TOUCH_RST_PIN\s+(\d+)", src)
-        self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(1)), rst)
-        start = src.index('extern "C" void cyberdeck_touch_reset(void)')
-        body = src[start:src.index("\n}\n", start)]
-        low = body.index("gpio_set_level((gpio_num_t)CYBERDECK_TOUCH_RST_PIN, 0)")
-        high = body.index("gpio_set_level((gpio_num_t)CYBERDECK_TOUCH_RST_PIN, 1)")
-        self.assertLess(low, high)
-
-
 class BuildScriptTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -194,7 +223,8 @@ class BuildScriptTest(unittest.TestCase):
 
     def test_stale_bridge_removed_before_patch(self):
         rm = self.sh.index('rm -rf "$DIR/main/cyberdeck"')
-        self.assertLess(rm, self.sh.index("patch_ghost.py"))
+        # a invocacao do script (com caminho e aspas), nao a mencao num comentario
+        self.assertLess(rm, self.sh.index('/patch_ghost.py"'))
 
     def test_fetch_only_when_commit_missing(self):
         self.assertIn('cat-file -e "$GHOST_COMMIT^{commit}"', self.sh)

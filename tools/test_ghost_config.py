@@ -24,6 +24,11 @@ PIN_MAP = {
     "LV_DISP_PIN_DC": "PIN_TFT_DC",
     "LV_DISP_PIN_RST": "PIN_TFT_RST",
     "LV_DISP_PIN_BCKL": "PIN_TFT_BL",
+    "LV_TOUCH_SPI_MOSI": "PIN_SPI_MOSI",
+    "LV_TOUCH_SPI_MISO": "PIN_SPI_MISO",
+    "LV_TOUCH_SPI_CLK": "PIN_SPI_SCLK",
+    "LV_TOUCH_SPI_CS": "PIN_TOUCH_CS",
+    "LV_TOUCH_PIN_IRQ": "PIN_TOUCH_IRQ",
     "I2C_MANAGER_0_SDA": "PIN_I2C_SDA",
     "I2C_MANAGER_0_SCL": "PIN_I2C_SCL",
     "SD_SPI_CS_PIN": "PIN_SD_CS",
@@ -50,8 +55,12 @@ PIN_MAP = {
 MUST_BE_ON = [
     "ESPTOOLPY_FLASHSIZE_16MB", "SPIRAM", "SPIRAM_MODE_OCT",
     "WITH_SCREEN", "USE_TOUCHSCREEN",
-    "LV_TFT_DISPLAY_CONTROLLER_ILI9341", "LV_TFT_DISPLAY_USER_CONTROLLER_ILI9341",
-    "LV_DISPLAY_ORIENTATION_LANDSCAPE", "LV_TOUCH_CONTROLLER_FT6X06", "LV_I2C_TOUCH",
+    "LV_TFT_DISPLAY_CONTROLLER_ST7789", "LV_TFT_DISPLAY_USER_CONTROLLER_ST7789",
+    "LV_DISPLAY_ORIENTATION_PORTRAIT_INVERTED", "LV_TOUCH_CONTROLLER_XPT2046",
+    # touch no mesmo SPI2 da tela (lvgl_spi_conf.h exige o mesmo host quando os pinos coincidem)
+    "LV_TOUCH_DRIVER_PROTOCOL_SPI", "LV_TOUCH_CONTROLLER_SPI2_HOST",
+    # sem fio no T_IRQ: so a pressao detecta o toque
+    "LV_TOUCH_DETECT_PRESSURE",
     "USING_SPI", "SHARED_TFT_SD_SPI",
     "HAS_GPS", "HAS_SUBGHZ", "HAS_NRF24", "NFC_PN532", "HAS_INFRARED", "HAS_INFRARED_RX",
     # nfc_view.c (v2.2.2) chama chameleon_manager_* sempre que ha NFC, mas o .c so
@@ -64,9 +73,18 @@ MUST_BE_ON = [
 # Precisam de "n" explicito: a base (CrowPanel 2.8) liga varios deles.
 MUST_BE_OFF = [
     "CROWPANEL_ADVANCE_28_LCD", "CROWPANEL_ADVANCE_S3_LCD", "CROWPANEL_ADVANCE_SMALL_SPI_LCD",
-    "LV_TFT_DISPLAY_CONTROLLER_ST7789", "LV_TFT_DISPLAY_USER_CONTROLLER_ST7789",
+    "LV_TFT_DISPLAY_CONTROLLER_ILI9341", "LV_TFT_DISPLAY_USER_CONTROLLER_ILI9341",
+    "LV_DISPLAY_ORIENTATION_PORTRAIT", "LV_DISPLAY_ORIENTATION_LANDSCAPE",
+    "LV_DISPLAY_ORIENTATION_LANDSCAPE_INVERTED",
+    "LV_TOUCH_CONTROLLER_FT6X06", "LV_I2C_TOUCH", "LV_TOUCH_CONTROLLER_SPI3_HOST",
+    # bit-bang nos pinos do SPI de hardware brigaria com a tela e o SD
+    "USE_BIT_BANG_TOUCH", "LV_TOUCH_DETECT_IRQ", "LV_TOUCH_DETECT_IRQ_PRESSURE",
+    # TFT_INVERSION_OFF no launcher
+    "LV_INVERT_COLORS",
+    # reset por HARDWARE no GPIO 14 (a base liga o soft reset, que nao aciona o fio)
+    "LV_DISP_ST7789_SOFT_RESET",
     "HAS_LORA", "HAS_MESHCORE", "HAS_RTC_CLOCK", "NFC_ST25R3916",
-    "HAS_BATTERY", "USE_USB_KEYBOARD", "LV_I2C_TOUCH_PORT_1",
+    "HAS_BATTERY", "USE_USB_KEYBOARD",
     "ESP_COREDUMP_ENABLE_TO_FLASH",
     # 2a porta I2C herdada da CrowPanel em SDA 15 / SCL 16 = NRF24 CE e CC1101 GDO0
     "I2C_MANAGER_1_ENABLED",
@@ -135,27 +153,35 @@ class GhostConfigTest(unittest.TestCase):
     def test_target_and_memory(self):
         self.assertEqual(self.cfg.get("IDF_TARGET"), '"esp32s3"')
         self.assertEqual(self.cfg.get("ESPTOOLPY_FLASHSIZE"), '"16MB"')
-        self.assertEqual(self.cfg.get("TFT_WIDTH"), "320")
-        self.assertEqual(self.cfg.get("TFT_HEIGHT"), "240")
-        self.assertEqual(self.cfg.get("LV_HOR_RES_MAX"), "320")
-        self.assertEqual(self.cfg.get("LV_VER_RES_MAX"), "240")
-        # lvgl_tft/Kconfig: 0 retrato, 1 retrato invertido, 2 paisagem, 3 paisagem invertida
-        self.assertEqual(self.cfg.get("LV_DISPLAY_ORIENTATION"), "2")
-        # PN532 usa I2C_NUM_0 fixo: o touch precisa estar na mesma porta para compartilhar
-        self.assertEqual(self.cfg.get("LV_I2C_TOUCH_PORT"), "0")
+        self.assertEqual(self.cfg.get("TFT_WIDTH"), "240")
+        self.assertEqual(self.cfg.get("TFT_HEIGHT"), "320")
+        self.assertEqual(self.cfg.get("LV_HOR_RES_MAX"), "240")
+        self.assertEqual(self.cfg.get("LV_VER_RES_MAX"), "320")
+        # lvgl_tft/Kconfig: 0 retrato, 1 retrato invertido, 2 paisagem, 3 paisagem invertida.
+        # O indice 1 da tabela MADCTL (0x08 com BGR) e o "em pe" do launcher (rotacao 0).
+        self.assertEqual(self.cfg.get("LV_DISPLAY_ORIENTATION"), "1")
 
     def test_touch_mapping_matches_launcher(self):
-        """ft6x36.c troca X/Y e depois inverte, como o touch_map do launcher (ft6336.h)."""
-        with open(os.path.join(PROJ, "include", "ft6336.h"), encoding="utf-8") as f:
+        """Mesma calibracao do launcher (include/xpt2046.h), convertida para o driver do Ghost.
+
+        O TFT_eSPI le X com 0xD0 e Y com 0x90 (12 bits); o xpt2046.c do Ghost le X com 0x90
+        e Y com 0xD0, em 11 bits (>> 4). Com SWAP_XY no launcher, a tela X vem do 0x90 nos
+        dois, com os limites pela metade. Essa e a tela deitada; em pe (xpt_to_portrait) o
+        x e 239 - y deitado e o y e o x deitado: troca os eixos e inverte o X."""
+        with open(os.path.join(PROJ, "include", "xpt2046.h"), encoding="utf-8") as f:
             text = f.read()
 
-        def launcher(name):
-            return re.search(rf"#define FT6336_{name}\s+(\d)", text).group(1) == "1"
+        def cal(name):
+            return int(re.search(rf"#define XPT_CAL_{name}\s+(\d+)", text).group(1))
 
-        for ghost_key, name in [("LV_FT6X36_SWAPXY", "SWAP_XY"), ("LV_FT6X36_INVERT_X", "INVERT_X"),
-                                ("LV_FT6X36_INVERT_Y", "INVERT_Y")]:
-            with self.subTest(key=ghost_key):
-                self.assertEqual(self.cfg.get(ghost_key) == "y", launcher(name))
+        self.assertEqual(cal("SWAP_XY"), 1)
+        self.assertEqual(self.cfg.get("LV_TOUCH_XY_SWAP"), "y")
+        self.assertEqual(self.cfg.get("LV_TOUCH_INVERT_X") == "y", cal("INVERT_Y") == 0)
+        self.assertEqual(self.cfg.get("LV_TOUCH_INVERT_Y") == "y", cal("INVERT_X") == 1)
+        for ghost, launcher in (("X_MIN", "Y_MIN"), ("X_MAX", "Y_MAX"),
+                                ("Y_MIN", "X_MIN"), ("Y_MAX", "X_MAX")):
+            with self.subTest(key=ghost):
+                self.assertEqual(int(self.cfg["LV_TOUCH_" + ghost]), cal(launcher) // 2)
 
     def test_radios_on(self):
         for key in MUST_BE_ON:
