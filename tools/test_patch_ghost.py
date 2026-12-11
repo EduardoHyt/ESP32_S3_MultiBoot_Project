@@ -36,6 +36,7 @@ FAKE = {
         "    plugin_api_record_touch_state(touch_data.state == LV_INDEV_STATE_PR,\n"
         "                                  (int)touch_data.point.x, (int)touch_data.point.y);\n"
         "}\n"
+        "#elif defined(CONFIG_USE_JOYSTICK)\n#ifdef CONFIG_USE_TDECK\n#endif\n"
     ),
     "main/managers/settings_manager.c": (
         "static bool settings_should_use_noop_dualcomm_pins(void) {\n"
@@ -87,7 +88,7 @@ class PatchGhostTest(unittest.TestCase):
     def test_applies(self):
         patch_ghost.patch(self.root, INCLUDE)
         cdir = os.path.join(self.root, "main", "cyberdeck")
-        for name in ("exit_logic.h", "launcher_exit.h", "cyberdeck_exit.h", "cyberdeck_exit.cpp"):
+        for name in ("exit_logic.h", "launcher_exit.h", "joystick_logic.h", "cyberdeck_exit.h", "cyberdeck_exit.cpp"):
             self.assertTrue(os.path.isfile(os.path.join(cdir, name)), name)
         cmake = read(self.root, "main/CMakeLists.txt")
         self.assertIn('"${CMAKE_SOURCE_DIR}/main/cyberdeck/cyberdeck_exit.cpp"', cmake)
@@ -153,6 +154,16 @@ class PatchGhostTest(unittest.TestCase):
         self.assertIn("#define SPI_TFT_SPI_MODE (3)", src)
         self.assertNotIn("#define SPI_TFT_SPI_MODE (2)", src)
 
+    def test_joystick_back(self):
+        """RST do joystick (GPIO 4) apertado rapido = voltar: evento do botao de sair do Ghost."""
+        patch_ghost.patch(self.root, INCLUDE)
+        disp = read(self.root, "main/managers/display_manager.c")
+        start = disp.index("#elif defined(CONFIG_USE_JOYSTICK)\n")
+        body = disp[start:disp.index("#ifdef CONFIG_USE_TDECK", start)]
+        self.assertIn("if (cyberdeck_back_take()) {", body)
+        self.assertIn("INPUT_TYPE_EXIT_BUTTON", body)
+        self.assertIn("set_backlight_brightness(100);", body)  # tela apagada: so acende
+
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
         first = snapshot(self.root)
@@ -206,6 +217,12 @@ class BridgeSourceTest(unittest.TestCase):
         body = self._body('extern "C" void cyberdeck_exit_touch')
         self.assertNotIn("launcher_exit", body)
         self.assertIn("exit_hold_update", body)
+
+    def test_button_task_reports_back(self):
+        # mesma logica do launcher/Bruce: toque rapido = voltar, segurado = launcher
+        body = self._body("static void cyberdeck_exit_button_task")
+        self.assertIn("joy_update(js, pressed ? JOY_BACK : 0,", body)
+        self.assertIn("s_back_requested = true", body)
 
     def test_button_task_reboots_with_enough_stack(self):
         self.assertIn("launcher_exit_reboot()", self._body("static void cyberdeck_exit_button_task"))

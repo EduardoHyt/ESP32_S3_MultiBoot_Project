@@ -10,9 +10,11 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "joystick_logic.h"
 #include "launcher_exit.h"
 
 static volatile bool s_exit_requested = false;
+static volatile bool s_back_requested = false;
 
 static uint32_t cyberdeck_now_ms() {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -23,10 +25,20 @@ extern "C" void cyberdeck_exit_touch(bool down, uint16_t x, uint16_t y) {
     if (exit_hold_update(h, down, x, y, cyberdeck_now_ms())) s_exit_requested = true;
 }
 
+extern "C" bool cyberdeck_back_take(void) {
+    if (!s_back_requested) return false;
+    s_back_requested = false;
+    return true;
+}
+
 static void cyberdeck_exit_button_task(void*) {
     static ExitHold h;
+    static JoyState js;
     for (;;) {
         bool pressed = gpio_get_level((gpio_num_t)EXIT_BUTTON_PIN) == 0;
+        // apertou = voltar (como no Bruce); segurou ~1 s = launcher
+        if (joy_update(js, pressed ? JOY_BACK : 0, cyberdeck_now_ms()) == JoyEvent::Back)
+            s_back_requested = true;
         if (exit_button_update(h, pressed, cyberdeck_now_ms()) || s_exit_requested) {
             launcher_exit_reboot();   // so retorna se falhar
             s_exit_requested = false;

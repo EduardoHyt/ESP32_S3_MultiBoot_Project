@@ -162,6 +162,15 @@ CONFIG_INFRARED_LED_PIN=38
 CONFIG_HAS_INFRARED_RX=y
 CONFIG_INFRARED_RX_PIN=39
 
+# --- Joystick 5D (COM no GND). O RST dele (GPIO 4) e lido em cyberdeck_exit.cpp ---
+CONFIG_USE_JOYSTICK=y
+# CONFIG_USE_IO_EXPANDER is not set
+CONFIG_U_BTN=40
+CONFIG_D_BTN=41
+CONFIG_L_BTN=42
+CONFIG_R_BTN=47
+CONFIG_C_BTN=48
+
 # --- Coredump ---
 # Sem particao de coredump na tabela do Cyber-Deck: em flash, o Ghost loga erro a cada boot
 # CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH is not set

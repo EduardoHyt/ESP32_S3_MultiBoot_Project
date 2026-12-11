@@ -98,6 +98,26 @@ SPIMODE_NEW = "    #define SPI_TFT_SPI_MODE (3)  /* Cyber-Deck: igual ao launche
 LCM_OLD = "        {ST7789_LCMCTRL, {0x26}, 1},\n"
 LCM_NEW = "        {ST7789_LCMCTRL, {0x0C}, 1},  /* Cyber-Deck: igual ao launcher */\n"
 
+# RST do joystick (GPIO 4) apertado rapido = voltar, pelo evento do botao de sair do Ghost
+BACK_OLD = "#elif defined(CONFIG_USE_JOYSTICK)\n#ifdef CONFIG_USE_TDECK\n"
+BACK_NEW = (
+    "#elif defined(CONFIG_USE_JOYSTICK)\n"
+    "    if (cyberdeck_back_take()) {  /* Cyber-Deck: RST do joystick = voltar */\n"
+    "      last_touch_time = xTaskGetTickCount();\n"
+    "      if (is_backlight_dimmed || is_backlight_off) {\n"
+    "        set_backlight_brightness(100);\n"
+    "        is_backlight_dimmed = false;\n"
+    "        is_backlight_off = false;\n"
+    "      } else {\n"
+    "        InputEvent back_event = {0};\n"
+    "        back_event.type = INPUT_TYPE_EXIT_BUTTON;\n"
+    "        back_event.data.exit_pressed = true;\n"
+    "        xQueueSend(input_queue, &back_event, pdMS_TO_TICKS(10));\n"
+    "      }\n"
+    "    }\n"
+    "#ifdef CONFIG_USE_TDECK\n"
+)
+
 EDITS = [
     ("main/managers/settings_manager.c", COMM_OLD, COMM_NEW),
     ("main/CMakeLists.txt", CMAKE_OLD, CMAKE_NEW),
@@ -106,6 +126,7 @@ EDITS = [
     ("main/main.c", SDSKIP_OLD, SDSKIP_NEW),
     ("main/managers/display_manager.c", DISP_INC_OLD, DISP_INC_NEW),
     ("main/managers/display_manager.c", TOUCH_OLD, TOUCH_NEW),
+    ("main/managers/display_manager.c", BACK_OLD, BACK_NEW),
     ("include/managers/ota_manager.h", OTA_OLD, OTA_NEW),
     ("components/lvgl_esp32_drivers/lvgl_tft/st7789.c", MADCTL_OLD, MADCTL_NEW),
     ("components/lvgl_esp32_drivers/lvgl_tft/st7789.c", LCM_OLD, LCM_NEW),
@@ -113,7 +134,7 @@ EDITS = [
 ]
 
 BRIDGE = ["cyberdeck_exit.h", "cyberdeck_exit.cpp"]
-HEADERS = ["exit_logic.h", "launcher_exit.h", "screen_layout.h"]
+HEADERS = ["exit_logic.h", "launcher_exit.h", "screen_layout.h", "joystick_logic.h"]
 
 
 def _read(path):
