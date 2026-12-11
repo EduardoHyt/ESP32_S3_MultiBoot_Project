@@ -27,6 +27,10 @@ class BruceTouchCalTest(unittest.TestCase):
         self.assertEqual(bruce["Y1"], launcher["Y_MAX"])
 
 
+    def test_reinicio_volta_ao_launcher(self):
+        text = (ROOT / "firmwares/bruce/cyberdeck/interface.cpp").read_text(encoding="utf-8")
+        self.assertEqual(text.count('extern "C" bool verifyRollbackLater() { return true; }'), 1)
+
     def test_joystick_nos_pinos_do_launcher(self):
         pins = defines("include/pinout_config.h", "PIN_JOY_")
         bruce = defines("firmwares/bruce/cyberdeck/interface.cpp", "CD_JOY_")

@@ -53,6 +53,13 @@ class PatchBruceTest(unittest.TestCase):
         self.assertLess(text.index("esp_restart();"), text.index("    return false;"))
         self.assertLess(text.index("#include <WiFi.h>"), text.index("void displayWarning("))
 
+    def test_reinicio_do_ble_marca_o_proprio_bruce(self):
+        patch_bruce.main(self.dir)
+        text = self.read().replace("\r\n", "\n")
+        self.assertIn("#include <esp_ota_ops.h>", text)
+        marca = "esp_ota_set_boot_partition(esp_ota_get_running_partition());"
+        self.assertLess(text.index(marca), text.index("esp_restart();"))
+
     def test_idempotente_e_mantem_crlf(self):
         patch_bruce.main(self.dir)
         first = self.read()

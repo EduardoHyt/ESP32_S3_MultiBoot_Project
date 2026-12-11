@@ -47,6 +47,36 @@ void test_exit_hit_still_uses_exit_button() {
     TEST_ASSERT_FALSE(exit_hit(20, 307));
 }
 
+void test_log_write_failed() {
+    TEST_ASSERT_FALSE(log_write_failed(0, 0));
+    TEST_ASSERT_FALSE(log_write_failed(500, 500));
+    TEST_ASSERT_FALSE(log_write_failed(500, 900));
+    TEST_ASSERT_TRUE(log_write_failed(500, 440));
+}
+
+void test_filtro_hdop_e_salto() {
+    GeoFilter f;
+    TEST_ASSERT_FALSE(geo_accept(f, true, 5.1, -23.5, -46.6, 1000));
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -23.5, -46.6, 1000));
+    TEST_ASSERT_TRUE(geo_accept(f, false, 99.9, -23.5001, -46.6, 2000));  // 11 m em 1 s
+    for (int i = 0; i < 5; i++)
+        TEST_ASSERT_FALSE(geo_accept(f, true, 1.0, -24.6, -46.6, 3000 + i * 1000));
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -24.6, -46.6, 8000));  // 6o seguido: aceita
+}
+void test_filtro_ponto_bom_zera_a_conta_de_saltos() {
+    GeoFilter f;
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -23.5, -46.6, 1000));
+    for (int i = 0; i < 4; i++) geo_accept(f, true, 1.0, -24.6, -46.6, 2000);
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -23.5, -46.6, 3000));
+    TEST_ASSERT_FALSE(geo_accept(f, true, 1.0, -24.6, -46.6, 4000));
+    TEST_ASSERT_FALSE(geo_accept(f, true, 1.0, -24.6, -46.6, 5000));
+}
+void test_filtro_virada_do_relogio() {
+    GeoFilter f;
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -23.5, -46.6, 0xFFFFFF00u));
+    TEST_ASSERT_TRUE(geo_accept(f, true, 1.0, -23.5001, -46.6, 744));  // 1 s depois
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_filename_with_time);
@@ -57,5 +87,9 @@ int main() {
     RUN_TEST(test_distance_one_degree_latitude);
     RUN_TEST(test_rect_hit_inside_and_padding);
     RUN_TEST(test_exit_hit_still_uses_exit_button);
+    RUN_TEST(test_log_write_failed);
+    RUN_TEST(test_filtro_hdop_e_salto);
+    RUN_TEST(test_filtro_ponto_bom_zera_a_conta_de_saltos);
+    RUN_TEST(test_filtro_virada_do_relogio);
     return UNITY_END();
 }

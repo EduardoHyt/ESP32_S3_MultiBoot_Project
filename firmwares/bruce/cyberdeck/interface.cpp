@@ -10,7 +10,7 @@
  *   NRF24              CS 7, CE 15
  *   I2C                SDA 8, SCL 18 (PN532 0x24)
  *   Touch XPT2046      CS 2, no SPI da tela (IRQ sem ligacao)
- *   GPS                RX 44, TX 43
+ *   GPS                RX 17 (TX do modulo; o RX dele fica sem ligacao)
  *   IR                 TX 38, RX 39
  *
  * "sair": segurar o dedo ~1 s no canto inferior direito, ou segurar ~1 s o botao externo
@@ -33,6 +33,9 @@
 
 #include "joystick_logic.h"
 #include "launcher_exit.h"
+
+// Sem confirmar o app no boot, qualquer reinicio (RST, travamento) volta ao launcher.
+extern "C" bool verifyRollbackLater() { return true; }
 
 #define CD_SCK 12
 #define CD_MISO 13
@@ -94,7 +97,7 @@ void _setup_gpio() {
     bruceConfigPins.irRx = 39;
     bruceConfigPins.rotation = 0; // em pe (retrato 240x320), igual ao Marauder
     bruceConfigPins.uart_bus = {(gpio_num_t)44, (gpio_num_t)43}; // rx, tx
-    bruceConfigPins.gps_bus = {(gpio_num_t)44, (gpio_num_t)43};  // rx, tx
+    bruceConfigPins.gps_bus = {(gpio_num_t)17, GPIO_NUM_NC}; // rx, tx
     bruceConfigPins.badusb_bus = {(gpio_num_t)44, (gpio_num_t)43};
     bruceConfigPins.outer_bus = {
         (gpio_num_t)CD_SCK, (gpio_num_t)CD_MISO, (gpio_num_t)CD_MOSI, GPIO_NUM_NC
@@ -169,6 +172,8 @@ void _post_setup_gpio() {
     // log_e: o nivel que sai na COM3 (o Serial do Bruce vai para o USB nativo).
     log_e("cyberdeck: touch XPT2046 %s", cdTouchOk ? "ok" : "nao respondeu, tentando de novo");
     cdStoreTouchCalibration();
+    // De novo: o arquivo de pinos, ja lido aqui, pode ter guardado o GPS no 44 antigo.
+    bruceConfigPins.gps_bus = {(gpio_num_t)17, GPIO_NUM_NC};
     hal_bright_attach(TFT_BL);
     hal_bright_set(TFT_BL, 100);
     // ST7789 desta tela: cores certas sem inversao (o bruceConf.json nao pode ligar a inversao).

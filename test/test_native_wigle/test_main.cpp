@@ -88,6 +88,19 @@ void test_live_upsert_cheia() {
     TEST_ASSERT_EQUAL_INT32(7, t[1].x17);
 }
 
+void test_wigle_line_troca_controle() {
+    char out[192];
+    wigle_line(out, sizeof(out), MAC, "a\r\nb\x7F", 3, "2026-12-10 10:00:00", 6, -50, -23.5, -46.6, 700, 5);
+    TEST_ASSERT_NOT_NULL(strstr(out, ",a??b?,"));
+    TEST_ASSERT_NULL(strpbrk(out, "\r\n\x7F"));
+}
+
+void test_wigle_line_mantem_acento() {
+    char out[192];
+    wigle_line(out, sizeof(out), MAC, "Caf\xC3\xA9", 3, "2026-12-10 10:00:00", 6, -50, -23.5, -46.6, 700, 5);
+    TEST_ASSERT_NOT_NULL(strstr(out, ",Caf\xC3\xA9,"));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_auth);
@@ -97,5 +110,7 @@ int main(int, char**) {
     RUN_TEST(test_wigle_line_roundtrip_historico);
     RUN_TEST(test_live_upsert_nova_e_mais_forte);
     RUN_TEST(test_live_upsert_cheia);
+    RUN_TEST(test_wigle_line_troca_controle);
+    RUN_TEST(test_wigle_line_mantem_acento);
     return UNITY_END();
 }

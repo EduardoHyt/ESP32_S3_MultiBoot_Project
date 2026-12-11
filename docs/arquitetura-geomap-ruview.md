@@ -1,5 +1,7 @@
 # Arquitetura: GeoMap e RuView
 
+> **Atenção:** documento histórico. As medições e decisões atuais estão no `CLAUDE.md`.
+
 **Data:** 2026-12-02, atualizado em 2026-12-05 (mapa offline, mapa ao vivo e Wi-Fi) · **Branch:** `spec/mapa-offline`
 Complementa `docs/superpowers/specs/2026-12-02-geomap-ruview-design.md` (intenção) e o plano de mesmo nome. Este documento descreve **o que o código faz hoje** e o que ainda é só plano.
 

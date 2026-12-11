@@ -20,6 +20,7 @@
 #include "sd_info.h"
 #include "line_reader.h"
 #include "map_logic.h"
+#include "live_load.h"
 #include "wigle_writer.h"
 #include <WiFi.h>
 
@@ -79,6 +80,8 @@ int focusIdx = -1;        // -1: sem cursor (o joystick ainda nao foi usado)
 int focusBack = -1;       // alvo que o LFT aciona quando nao ha nada a esquerda
 bool focusInFrame = false; // menu: o cursor vai no framebuffer, nao direto na tela
 bool joyUsed = false;
+uint32_t lastInputMs = 0;  // ultimo toque ou joystick (a tela do menu apaga sem uso)
+constexpr uint32_t MENU_OFF_MS = 120000;
 void focusSet(const FocusRect* t, int n, int backIdx, bool inFrame);
 JoyEvent joyPoll();
 void joyHandle(JoyEvent e, bool keepTaps);
@@ -207,6 +210,14 @@ void touchCalibrationScreen() {
 }
 #endif
 
+// Framebuffer na medida da tela (em pe ou deitada). Apaga antes: createSprite num sprite ja
+// criado devolve o antigo, com a medida antiga.
+void menuFbResize(int16_t w, int16_t h) {
+    menuFb.deleteSprite();
+    menuFb.setColorDepth(16);
+    menuFbReady = (menuFb.createSprite(w, h) != nullptr);
+}
+
 void setup() {
     Serial.begin(115200);
 
@@ -242,20 +253,21 @@ void setup() {
 
     initMatrix();
     // Framebuffer do menu (240x320x16bpp = 150KB) na PSRAM para o double-buffer.
-    menuFb.setColorDepth(16);
-    menuFbReady = (menuFb.createSprite(SCREEN_W, SCREEN_H) != nullptr);
+    menuFbResize(SCREEN_W, SCREEN_H);
     // Liga (ou volta de um firmware pelo "sair") direto no menu, sem senha nem diagnostico.
     // O diagnostico (POST) roda ao tocar no titulo do menu.
     renderMenuFrame();
 }
 
 // Menu em pe (rotacao 0); Geo, Historico, mapas e RuView deitados (rotacao 1). Gira a tela
-// e o toque juntos; so redesenha quem chama.
+// o toque e o framebuffer (que os mapas tambem usam) juntos; so redesenha quem chama.
 void screenPortrait(bool portrait) {
     uint8_t rot = portrait ? 0 : 1;
     if (tft.getRotation() == rot) return;
     tft.setRotation(rot);
     xpt2046_set_portrait(portrait);
+    if (portrait) menuFbResize(SCREEN_W, SCREEN_H);
+    else menuFbResize(LAND_W, LAND_H);
     tft.fillScreen(TFT_BLACK);
 }
 
@@ -287,7 +299,10 @@ void idle(uint32_t ms, bool keepTaps) {
         gpsPoll();
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
-        if (xpt2046_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        if (xpt2046_tap(&tx, &ty)) {
+            lastInputMs = millis();
+            if (keepTaps) latch_put(tapLatch, tx, ty);
+        }
         JoyEvent e = joyPoll();
         if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
@@ -337,7 +352,9 @@ JoyEvent joyPoll() {
     if (digitalRead(PIN_JOY_RIGHT) == LOW) m |= JOY_RIGHT;
     if (digitalRead(PIN_JOY_MID) == LOW) m |= JOY_MID;
     if (digitalRead(PIN_EXIT_BTN) == LOW) m |= JOY_BACK;  // RST do modulo
-    return joy_update(joyState, m, millis());
+    JoyEvent e = joy_update(joyState, m, millis());
+    if (e != JoyEvent::None) lastInputMs = millis();
+    return e;
 }
 
 // "Toque" no centro do alvo i (so quando a espera guarda toques).
@@ -391,8 +408,32 @@ void loop() {
     gpsPoll();
     uint16_t x = 0, y = 0;
     bool touched = takeTap(&x, &y);
+    if (touched) lastInputMs = millis();
+    static bool dark = false;
+    static uint32_t darkAt = 0;  // lastInputMs ao apagar: mudou = alguem mexeu
+    static UIState prevState = STATE_LAUNCHER_MENU;
+    if (prevState != currentState) {
+        prevState = currentState;
+        lastInputMs = millis();
+    }
 
     if (currentState == STATE_LAUNCHER_MENU) {
+        if (dark) {
+            if (touched || lastInputMs != darkAt) {  // so acende: este toque nao abre nada
+                dark = false;
+                digitalWrite(PIN_TFT_BL, HIGH);
+                lastInputMs = millis();
+                tapLatch = TapLatch();
+            }
+            idle(55);
+            return;
+        }
+        if (millis() - lastInputMs >= MENU_OFF_MS) {
+            dark = true;
+            darkAt = lastInputMs;
+            digitalWrite(PIN_TFT_BL, LOW);
+            return;
+        }
         screenPortrait(true);
         focusSet(MENU_TARGETS, MENU_TARGETS_N, -1, true);
         renderMenuFrame();
@@ -501,7 +542,8 @@ void runHardwareDiagnostics() {
     // 1. Teste MicroSD
     char sdLine[48];
     ensureSd();
-    sd_post_line(sdLine, sizeof(sdLine), hwStatus.sdCard, hwStatus.sdCard ? SD.cardSize() : 0);
+    sd_post_line(sdLine, sizeof(sdLine), hwStatus.sdCard, hwStatus.sdCard ? SD.cardSize() : 0,
+                 hwStatus.sdCard ? SD.totalBytes() - SD.usedBytes() : 0);  // a conta pode demorar
     typeLine(sdLine, hwStatus.sdCard ? 0x07E0 : TFT_RED, 38);
 
     // 2. Teste I2C PN532 (Endereço padrão 0x24)
@@ -673,6 +715,7 @@ File geoFile;
 bool geoRec = false;         // usuario ligou o REC
 bool geoFileOpen = false;    // arquivo criado (so no primeiro ponto com fix)
 uint32_t geoPoints = 0;
+size_t geoBytes = 0;         // bytes mandados para o arquivo (println = texto + 2)
 uint32_t geoLastLogMs = 0;
 uint32_t geoLastFlushMs = 0;
 bool geoRecChanged = false;  // geoRecTick gravou ou parou: a tela Geo redesenha o status
@@ -681,7 +724,11 @@ const char* geoErr = nullptr; // mensagem de erro do SD, se houver
 
 // Monta o SD se preciso. Ja montado: confere abrindo a raiz (le o cartao); se falhar,
 // o cartao foi tirado ou trocado: desmonta e tenta montar de novo (sem reiniciar).
+// Monta a 16 MHz; se falhar, ou se um cartao ja montado parar de responder, a 4 MHz.
+constexpr uint32_t SD_HZ = 16000000, SD_HZ_SLOW = 4000000;
+
 bool ensureSd() {
+    static bool sdSlow = false;
     if (hwStatus.sdCard) {
         File root = SD.open("/");
         if (root) {
@@ -690,8 +737,18 @@ bool ensureSd() {
         }
         SD.end();
         hwStatus.sdCard = false;
+        sdSlow = true;
     }
-    hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus());
+    uint32_t hz = sdSlow ? SD_HZ_SLOW : SD_HZ;
+    hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
+    if (!hwStatus.sdCard && hz != SD_HZ_SLOW) {
+        SD.end();
+        hz = SD_HZ_SLOW;
+        hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
+    }
+#ifdef MAP_TIMING
+    Serial.printf("[tempo] SD %s a %lu Hz\n", hwStatus.sdCard ? "ok" : "falhou", (unsigned long)hz);
+#endif
     return hwStatus.sdCard;
 }
 
@@ -780,6 +837,7 @@ bool geoOpenFile() {
     geoFile = SD.open(geoPath, FILE_WRITE);
     if (!geoFile) return false;
     geoFile.println(GEO_LOG_HEADER);
+    geoBytes = strlen(GEO_LOG_HEADER) + 2;
     geoFileOpen = true;
     geoPoints = 0;
     geoLastFlushMs = millis();
@@ -795,7 +853,10 @@ void geoRecStop() {
     geoRec = false;
 }
 
+GeoFilter geoFilter;  // sinal ruim e saltos ficam fora do trajeto
+
 void geoRecStart() {
+    geoFilter = GeoFilter();
     geoErr = nullptr;
     if (!ensureSd()) {
         geoErr = "SEM CARTAO SD";
@@ -812,6 +873,8 @@ bool geoRecTick() {
     if (!geoRec || gpsCurrentState() != GpsState::Fix) return false;
     if (geoLastLogMs != 0 && millis() - geoLastLogMs < GEO_LOG_PERIOD_MS) return false;
     geoLastLogMs = millis();
+    if (!geo_accept(geoFilter, gps.hdop.isValid(), gps.hdop.hdop(), gps.location.lat(),
+                    gps.location.lng(), millis())) return false;
     geoRecChanged = true;
     if (!geoFileOpen && !geoOpenFile()) {
         geoErr = "ERRO AO CRIAR ARQUIVO";
@@ -828,9 +891,17 @@ bool geoRecTick() {
         return true;
     }
     geoPoints++;
+    geoBytes += strlen(line) + 2;
     if (millis() - geoLastFlushMs >= GEO_LOG_FLUSH_MS) {
         geoFile.flush();
         geoLastFlushMs = millis();
+        // println/flush nao acusam cartao tirado ou cheio (nem o position(): com o cartao cheio
+        // ele so conta o que chegou la): compara os bytes mandados com o tamanho no cartao.
+        if (log_write_failed(geoBytes, geoFile.size())) {
+            geoErr = "ERRO DE ESCRITA NO SD";
+            geoRecStop();
+            return true;
+        }
     }
     return true;
 }
@@ -925,7 +996,8 @@ void runGeoRuViewApp() {
 
 // ---------- Historico: varreduras antigas no SD ----------
 
-const int HIST_MAX = 64;
+const int HIST_MAX = 256;           // lista na PSRAM (~20 KB); o MapPoint.file (uint8_t) vai ate 255
+const int HIST_MAX_NOPSRAM = 64;
 const int HIST_ROWS = 8;
 const int16_t HIST_LIST_Y = 24;
 const int16_t HIST_ROW_H = 22;
@@ -937,10 +1009,11 @@ struct HistEntry {
     LogKind kind;
     uint32_t size;
 };
-HistEntry histList[HIST_MAX];
+HistEntry* histList = nullptr;  // alocada no 1o scanHistory e mantida
+int histCap = 0;
 int histCount = 0;
 int histTop = 0;
-bool histTruncated = false;  // havia mais arquivos que HIST_MAX
+bool histTruncated = false;  // havia mais arquivos do que cabe na lista
 
 // Leitor de linhas com buffer (muito mais rapido que ler byte a byte do SD); guarda a
 // posicao da linha (lineStart) para o mapa reabrir so a linha de um ponto.
@@ -955,9 +1028,12 @@ void histConsider(File& f) {
     if (!r.next(first, sizeof(first))) first[0] = '\0';
     LogKind kind = history_classify(path, first);
     if (kind == LogKind::None) return;
-    if (histCount >= HIST_MAX) { histTruncated = true; return; }
     if (strlen(path) >= sizeof(histList[0].path)) return;  // nao cabe: abrir um caminho cortado falharia
-    HistEntry& e = histList[histCount++];
+    if (histCount >= histCap) histTruncated = true;
+    int slot = history_slot(histList, histCount, histCap, path, kind);  // cheia: sai o mais antigo
+    if (slot < 0) return;
+    if (slot == histCount) histCount++;
+    HistEntry& e = histList[slot];
     strcpy(e.path, path);
     e.kind = kind;
     e.size = f.size();
@@ -968,6 +1044,15 @@ void scanHistory() {
     histCount = 0;
     histTop = 0;
     histTruncated = false;
+    if (!histList) {
+        histCap = HIST_MAX;
+        histList = (HistEntry*)ps_malloc(HIST_MAX * sizeof(HistEntry));
+        if (!histList) {
+            histCap = HIST_MAX_NOPSRAM;
+            histList = (HistEntry*)malloc(HIST_MAX_NOPSRAM * sizeof(HistEntry));
+        }
+        if (!histList) histCap = 0;
+    }
     if (!ensureSd()) return;
     File root = SD.open("/");
     if (!root) return;
@@ -985,7 +1070,7 @@ void scanHistory() {
         f.close();
     }
     root.close();
-    // Ordenacao por insercao (no maximo 64 itens).
+    // Ordenacao por insercao (no maximo HIST_MAX itens).
     for (int i = 1; i < histCount; i++) {
         HistEntry tmp = histList[i];
         int j = i - 1;
@@ -1209,10 +1294,12 @@ char mapPop[3][40];
 // sairem trocadas no aparelho, troque para true.
 constexpr bool MAP_BYTES_SWAP = false;
 const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 64;  // 60 px: areas de toque sem sobrepor
+const int16_t MAP_DEL_X = 124;
 const int16_t MAP_TOP_H = 14, MAP_FOOT_Y = 200;
 static const FocusRect MAP_BTN_TARGETS[] = {
     {MAP_ZIN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
     {MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_DEL_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
     {GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
 };
 
@@ -1274,6 +1361,9 @@ int mapLoad(const HistEntry& e) {
 
 // Quadrados do SD no sprite; quadrado ausente = preto com a grade da tela Geo.
 void mapDrawTiles() {
+#ifdef MAP_TIMING
+    uint32_t t0 = millis();
+#endif
     static TileBlit blits[9];
     int n = map_blits(mapView, 320, 240, blits, 9);
     uint8_t* fb = (uint8_t*)menuFb.getPointer();
@@ -1301,6 +1391,9 @@ void mapDrawTiles() {
         t.close();
         gpsPoll();
     }
+#ifdef MAP_TIMING
+    Serial.printf("[tempo] mapa %lu ms\n", (unsigned long)(millis() - t0));
+#endif
 }
 
 void mapButton(int16_t x, const char* label, uint16_t color) {
@@ -1432,6 +1525,7 @@ void mapDrawFrame(const HistEntry& e, bool cursor) {
     mapDrawFoot(mapSum, true);
     mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
     mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
+    mapButton(MAP_DEL_X, "APAGAR", TFT_RED);
     mapButton(GEO_EXIT_X, "sair", 0x07E0);
     menuFb.pushSprite(0, 0);
 }
@@ -1477,10 +1571,13 @@ void mapOpenPopup(int i) {
 struct MapIn { DragState drag; bool buttons = false; bool midPending = false; };
 enum class MapEv : uint8_t { None, Redraw, Pan, Tap, Center, Quit };
 
-// Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch.
+// Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch. No maximo
+// MAP_RELEASE_MS: um touch com defeito ("sempre apertado") nao prende a tela.
+constexpr uint32_t MAP_RELEASE_MS = 3000;
 void mapInputStart() {
     uint16_t x, y;
-    while (xpt2046_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
+    uint32_t start = millis();
+    while (xpt2046_read(&x, &y) && millis() - start < MAP_RELEASE_MS) { gpsPoll(); geoRecTick(); delay(10); }
     tapLatch = TapLatch();
 }
 
@@ -1524,15 +1621,68 @@ bool mapHandleTap(uint16_t x, uint16_t y) {
     return false;
 }
 
-// Abre o mapa de um arquivo do Historico. Sem PSRAM (sem sprite ou sem memoria para os
+// Pergunta antes de apagar. So o toque (ou MID) em SIM confirma; NAO comeca selecionado e
+// sair/LFT/RST valem NAO. Os botoes ficam longe do APAGAR: toque repetido nao confirma.
+bool askDelete(const char* path) {
+    static const FocusRect T[] = {{60, 134, 80, 26}, {180, 134, 80, 26}};  // NAO, SIM
+    tft.fillRect(20, 70, 280, 104, TFT_BLACK);
+    tft.drawRect(20, 70, 280, 104, TFT_RED);
+    tft.setTextSize(1);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_RED);
+    tft.drawString("APAGAR ESTE ARQUIVO?", 160, 86);
+    tft.setTextColor(0x07E0);
+    size_t len = strlen(path);
+    tft.drawString(path + (len > 42 ? len - 42 : 0), 160, 108);
+    const char* label[] = {"NAO", "SIM"};
+    for (int i = 0; i < 2; i++) {
+        tft.drawRect(T[i].x, T[i].y, T[i].w, T[i].h, i ? TFT_RED : 0x07E0);
+        tft.setTextColor(i ? TFT_RED : 0x07E0);
+        tft.drawString(label[i], T[i].x + T[i].w / 2, T[i].y + T[i].h / 2);
+    }
+    focusSet(T, 2, 0, false);
+    mapInputStart();
+    uint16_t x, y;
+    while (true) {
+        if (takeTap(&x, &y)) {
+            int hit = focus_hit(T, 2, x, y, 4);
+            if (hit == 1) return true;
+            if (hit == 0 || geoExitHit(x, y)) return false;
+        }
+        idle(30);
+    }
+}
+
+// Botao APAGAR do mapa. true = apagou.
+bool mapDelete(const char* path) {
+    const char* msg = nullptr;
+    if (geoRec && geoFileOpen && strcmp(path, geoPath) == 0) msg = "EM GRAVACAO";
+    else if (!askDelete(path)) return false;
+    else {
+        mapFile.close();
+        if (SD.remove(path)) return true;
+        msg = "ERRO AO APAGAR";
+        mapFile = SD.open(path);  // o mapa continua aberto
+    }
+    tft.fillRect(60, 100, 200, 30, TFT_BLACK);
+    tft.drawRect(60, 100, 200, 30, TFT_RED);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextSize(1);
+    tft.setTextColor(TFT_RED);
+    tft.drawString(msg, 160, 115);
+    idle(1500, false);
+    return false;
+}
+
+// Abre o mapa de um arquivo do Historico. true = o arquivo foi apagado. Sem PSRAM (sem sprite ou sem memoria para os
 // pontos): o detalhe antigo, sem mapa. Entrada: veja mapInput.
-void runMapView(const HistEntry& e) {
+bool runMapView(const HistEntry& e) {
     if (menuFbReady) {
         mapPts = (MapPoint*)ps_malloc(MAP_MAX_POINTS * sizeof(MapPoint));
         mapSx = (int16_t*)ps_malloc(MAP_MAX_POINTS * 2 * sizeof(int16_t));
         mapSy = mapSx ? mapSx + MAP_MAX_POINTS : nullptr;
     }
-    if (!mapPts || !mapSx) { mapFree(); showHistoryDetail(e); return; }
+    if (!mapPts || !mapSx) { mapFree(); showHistoryDetail(e); return false; }
     tft.fillScreen(TFT_BLACK);
     tft.setTextSize(1);
     tft.setTextDatum(MC_DATUM);
@@ -1545,12 +1695,13 @@ void runMapView(const HistEntry& e) {
         tft.drawString("ERRO AO ABRIR O ARQUIVO", 160, 140);
         mapFree();
         waitExitTap();
-        return;
+        return false;
     }
-    if (st < 0) { mapFree(); return; }
+    if (st < 0) { mapFree(); return false; }
 
     MapIn in;
-    focusSet(MAP_BTN_TARGETS, 3, 2, false);  // antes do quadro: o quadro cobre o cursor
+    bool deleted = false;
+    focusSet(MAP_BTN_TARGETS, 4, 3, false);  // antes do quadro: o quadro cobre o cursor
     mapInputStart();
     bool dirty = true;
     uint32_t lastDraw = 0;
@@ -1561,7 +1712,12 @@ void runMapView(const HistEntry& e) {
         MapEv ev = mapInput(in, &x, &y);
         if (ev == MapEv::Quit) break;
         if (ev == MapEv::Tap) {
-            if (mapHandleTap(x, y)) break;
+            if (geoRectHit(x, y, MAP_DEL_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                if (mapDelete(e.path)) { deleted = true; break; }
+                focusSet(MAP_BTN_TARGETS, 4, 3, false);
+                in = MapIn();
+                mapInputStart();
+            } else if (mapHandleTap(x, y)) break;
         } else if (ev == MapEv::Center) {
             mapOpenPopup(mapPick(mapPts, mapN, 160, 120, 20));
         } else if (ev == MapEv::Pan) {
@@ -1578,6 +1734,7 @@ void runMapView(const HistEntry& e) {
         delay(10);
     }
     mapFree();
+    return deleted;
 }
 
 // ---------- Mapa ao vivo (Geo > MAPA): segue o GPS, trajeto e redes antigas no raio ----------
@@ -1598,8 +1755,23 @@ static const FocusRect LIVE_TARGETS[] = {
 MapPoint* liveOld = nullptr;   // redes antigas no raio (PSRAM)
 int liveOldN = 0;
 bool liveOldPartial = false;
-bool liveOldLoaded = false;
-int32_t liveLoadX = 0, liveLoadY = 0;  // centro da ultima carga (zoom 17)
+int liveOldDrawn = 0;          // quantas ja tem posicao de tela (as lidas depois do desenho, nao)
+LiveSquare liveSq = {};        // quadrado da carga atual (ou da ultima)
+LiveSquare liveSqOld = {};     // o da carga anterior: o que ele cobre ja esta na lista
+bool liveOldLoaded = false;    // ja comecou alguma carga nesta abertura do mapa
+bool liveLoading = false;
+bool liveLoadBad = false;      // arquivo que nao abriu, leitura cortada ou lista cheia
+int liveLoadFile = -1;         // indice em histList do arquivo em leitura
+int liveLoadK = 0, liveLoadTotal = 0;
+uint32_t liveLoadSize = 0;     // tamanho do arquivo ao abrir (sem cartao, o size() viraria 0)
+uint32_t liveLoadAt = 0;       // ultimo redesenho pedido pela carga
+constexpr uint32_t LIVE_LOAD_MS = 8;  // leitura por volta do laco
+File liveFile;
+LineReader liveRd(liveFile);
+HistCols liveCols;
+#ifdef MAP_TIMING
+uint32_t liveLoadT0 = 0;
+#endif
 int32_t* liveTrailBuf = nullptr;
 MapTrail liveTrail;
 bool liveFollow = true;
@@ -1616,6 +1788,7 @@ bool liveScanning = false;
 uint32_t liveScanAt = 0;
 File wigFile;                  // /geo/wifi_*.csv, so com o REC ligado
 bool wigOpen = false;
+size_t wigBytes = 0;           // como o geoBytes
 uint32_t wigFlushMs = 0;
 const char* wigErr = nullptr;
 
@@ -1648,6 +1821,7 @@ bool wigOpenFile() {
     if (!wigFile) return false;
     wigFile.println(WIGLE_PRE_HEADER);
     wigFile.println(WIGLE_COL_HEADER);
+    wigBytes = strlen(WIGLE_PRE_HEADER) + strlen(WIGLE_COL_HEADER) + 4;
     wigOpen = true;
     wigFlushMs = millis();
     return true;
@@ -1685,12 +1859,14 @@ bool liveWifiTick(bool fix, int32_t gx, int32_t gy) {
         if (log) {
             wigle_line(line, sizeof(line), ap->bssid, ssid, (uint8_t)ap->authmode, t, ap->primary, ap->rssi,
                        gps.location.lat(), gps.location.lng(), gps.altitude.meters(), gps.hdop.hdop() * 5.0);
+            wigBytes += strlen(line) + 2;
             if (wigFile.println(line) == 0) { wigErr = "ERRO WIFI LOG"; wigClose(); log = false; }
         }
     }
     if (wigOpen && millis() - wigFlushMs >= GEO_LOG_FLUSH_MS) {
         wigFile.flush();
         wigFlushMs = millis();
+        if (log_write_failed(wigBytes, wigFile.size())) { wigErr = "ERRO WIFI LOG"; wigClose(); }
     }
     WiFi.scanDelete();
     return fix;
@@ -1707,6 +1883,10 @@ int liveNetPick(int16_t x, int16_t y, int16_t radius) {
 void liveExit() {
     liveWifiStop();
     wigClose();
+    liveFile.close();
+    liveLoading = false;
+    liveSq = LiveSquare();
+    liveOldDrawn = 0;
     free(liveNets);
     liveNets = nullptr;
     liveNetsN = 0;
@@ -1722,58 +1902,87 @@ void liveExit() {
     livePopOn = false;
 }
 
-void liveProgress(int k, int total) {
-    tft.fillRect(60, 100, 200, 36, TFT_BLACK);
-    tft.drawRect(60, 100, 200, 36, 0x07E0);
-    tft.setTextSize(1);
-    tft.setTextDatum(TC_DATUM);
-    tft.setTextColor(0x07E0);
-    char line[32];
-    snprintf(line, sizeof(line), "REDES ANTIGAS %d/%d", k, total);
-    tft.drawString(line, 160, 106);
-    if (total > 0) tft.fillRect(66, 122, 188 * k / total, 8, 0x07E0);
+// Comeca a carga das redes antigas num quadrado de LIVE_OLD_RADIUS_M em volta de (cx, cy).
+// A leitura e feita aos poucos pelo liveLoadTick: o mapa e o REC continuam.
+void liveLoadStart(int32_t cx, int32_t cy, double lat) {
+    liveSqOld = liveSq;
+    liveSq = {cx, cy, map_radius_px17(lat, LIVE_OLD_RADIUS_M), false};
+    liveOldN = live_prune(liveOld, liveOldN, liveSq, liveSqOld);
+    liveOldDrawn = 0;  // a lista mudou de ordem: so vale tocar depois do proximo desenho
+    liveOldPartial = false;
+    liveLoadBad = false;
+    liveLoadFile = -1;
+    liveLoadK = liveLoadTotal = 0;
+    for (int i = 0; i < histCount; i++) if (histList[i].kind == LogKind::Wigle) liveLoadTotal++;
+    liveOldLoaded = true;
+    liveLoading = true;
+    liveLoadAt = millis();
+#ifdef MAP_TIMING
+    liveLoadT0 = millis();
+#endif
 }
 
-// Le os arquivos WiGLE do Historico e guarda as redes num quadrado de LIVE_OLD_RADIUS_M em
-// volta de (cx, cy). Falso = cancelado pelo "sair"/LFT/RST. So gpsPoll (o REC pausa).
-bool liveLoadOld(int32_t cx, int32_t cy, double lat) {
-    liveOldN = 0;
-    liveOldPartial = false;
-    livePopOn = false;
-    int32_t r = map_radius_px17(lat, LIVE_OLD_RADIUS_M);
-    int total = 0, k = 0;
-    for (int i = 0; i < histCount; i++) if (histList[i].kind == LogKind::Wigle) total++;
-    char buf[256];
-    for (int i = 0; i < histCount && !liveOldPartial; i++) {
-        if (histList[i].kind != LogKind::Wigle) continue;
-        liveProgress(k++, total);
-        File f = SD.open(histList[i].path);
-        if (!f) continue;
-        HistCols c = history_default_cols(LogKind::Wigle);
-        LineReader rd(f);
-        uint32_t lines = 0;
-        while (rd.next(buf, sizeof(buf))) {
-            if (histScanTick(++lines)) { f.close(); return false; }
-            if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &c); continue; }
-            double la, lo;
-            if (!history_point(c, buf, &la, &lo)) continue;
-            int32_t x, y;
-            map_px17(lo, la, &x, &y);
-            if (abs(x - cx) > r || abs(y - cy) > r) continue;
-            if (liveOldN >= LIVE_MAX_OLD) { liveOldPartial = true; break; }
-            MapPoint& p = liveOld[liveOldN++];
-            p.x17 = x;
-            p.y17 = y;
-            p.off = rd.lineStart;
-            p.file = (uint8_t)i;
-            int rs;
-            p.rssi = wigle_rssi(buf, history_col(c.rssi, history_extra(c, buf)), &rs) ? rs : 0;
-        }
-        f.close();
+// Abre o proximo arquivo WiGLE. Falso = nao ha mais.
+bool liveLoadNext() {
+    while (++liveLoadFile < histCount) {
+        if (histList[liveLoadFile].kind != LogKind::Wigle) continue;
+        liveLoadK++;
+        liveFile = SD.open(histList[liveLoadFile].path);
+        if (!liveFile) { liveLoadBad = true; continue; }
+        liveLoadSize = liveFile.size();
+        liveRd.pos = liveRd.len = 0;
+        liveRd.at = liveRd.lineStart = 0;
+        liveCols = history_default_cols(LogKind::Wigle);
+        return true;
     }
-    liveLoadX = cx;
-    liveLoadY = cy;
-    liveOldLoaded = true;
+    return false;
+}
+
+// Uma linha do arquivo aberto -> lista, se for uma rede da parte nova do quadrado.
+void liveLoadLine(const char* buf) {
+    if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &liveCols); return; }
+    double la, lo;
+    if (!history_point(liveCols, buf, &la, &lo)) return;
+    int32_t x, y;
+    map_px17(lo, la, &x, &y);
+    if (!live_add(liveSq, liveSqOld, x, y)) return;
+    if (liveOldN >= LIVE_MAX_OLD) { liveOldPartial = true; return; }
+    MapPoint& p = liveOld[liveOldN++];
+    p.x17 = x;
+    p.y17 = y;
+    p.off = liveRd.lineStart;
+    p.file = (uint8_t)liveLoadFile;
+    int rs;
+    p.rssi = wigle_rssi(buf, history_col(liveCols.rssi, history_extra(liveCols, buf)), &rs) ? rs : 0;
+}
+
+// Le por ate LIVE_LOAD_MS. Verdadeiro = redesenhar (1x por segundo e no fim da carga).
+bool liveLoadTick() {
+    if (!liveLoading) return false;
+    uint32_t t0 = millis();
+    char buf[256];
+    while (millis() - t0 < LIVE_LOAD_MS) {
+        if (liveOldPartial || (!liveFile && !liveLoadNext())) {
+            liveFile.close();
+            liveSq.valid = !liveLoadBad && !liveOldPartial;
+            if (liveLoadBad) liveOldPartial = true;  // mostra PARCIAL
+            liveLoading = false;
+#ifdef MAP_TIMING
+            Serial.printf("[tempo] redes %d em %lu ms\n", liveOldN, (unsigned long)(millis() - liveLoadT0));
+#endif
+            return true;
+        }
+        for (int k = 0; k < 8 && !liveOldPartial; k++) {
+            if (!liveRd.next(buf, sizeof(buf))) {
+                if (liveRd.at < liveLoadSize) liveLoadBad = true;  // cartao tirado no meio
+                liveFile.close();
+                break;
+            }
+            liveLoadLine(buf);
+        }
+    }
+    if (millis() - liveLoadAt < 1000) return false;
+    liveLoadAt = millis();
     return true;
 }
 
@@ -1814,7 +2023,7 @@ void livePick(int16_t x, int16_t y, int16_t radius) {
         livePopY = r.y17;
         return;
     }
-    liveOldPopup(mapPick(liveOld, liveOldN, x, y, radius));
+    liveOldPopup(mapPick(liveOld, liveOldDrawn, x, y, radius));
 }
 
 void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
@@ -1831,6 +2040,7 @@ void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
         py = sy;
     }
     mapDrawNets(liveOld, liveOldN);
+    liveOldDrawn = liveOldN;
     for (int i = 0; i < liveNetsN; i++)  // ao vivo: contorno branco por cima das antigas
         if (map_to_screen(mapView, liveNets[i].x17, liveNets[i].y17, 320, 240, &sx, &sy)) {
             menuFb.fillRect(sx - 2, sy - 2, 5, 5, rssi_color(liveNets[i].rssi));
@@ -1855,6 +2065,7 @@ void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
     mapDrawTop(line);
     if (geoErr) snprintf(line, sizeof(line), "REC: %s", geoErr);
     else if (wigErr) snprintf(line, sizeof(line), "%s", wigErr);
+    else if (liveLoading) snprintf(line, sizeof(line), "LENDO %d/%d", liveLoadK, liveLoadTotal);
     else if (gps.location.isValid()) snprintf(line, sizeof(line), "%.5f %.5f", gps.location.lat(), gps.location.lng());
     else snprintf(line, sizeof(line), "--");
     mapDrawFoot(line, true);
@@ -1911,6 +2122,8 @@ void runLiveMap() {
     mapInputStart();
     bool dirty = true, lastFix = false;
     uint32_t lastDraw = 0, lastSec = 0;
+    const char* lastGeoErr = geoErr;
+    const char* lastWigErr = wigErr;
     int32_t gx = 0, gy = 0, lastSx = INT32_MIN, lastSy = INT32_MIN;
     while (true) {
         gpsPoll();
@@ -1920,8 +2133,8 @@ void runLiveMap() {
         if (fix) {
             map_px17(gps.location.lng(), gps.location.lat(), &gx, &gy);
             int32_t rl = map_radius_px17(gps.location.lat(), LIVE_RELOAD_M);
-            if (!liveOldLoaded || abs(gx - liveLoadX) > rl || abs(gy - liveLoadY) > rl) {
-                if (!liveLoadOld(gx, gy, gps.location.lat())) break;  // cancelado
+            if (!liveLoading && (!liveOldLoaded || abs(gx - liveSq.cx) > rl || abs(gy - liveSq.cy) > rl)) {
+                liveLoadStart(gx, gy, gps.location.lat());
                 dirty = true;
             }
             if (millis() - lastSec >= 1000) {
@@ -1935,6 +2148,12 @@ void runLiveMap() {
         }
 
         if (liveWifiTick(fix, gx, gy)) dirty = true;
+        if (!in.drag.dragging && liveLoadTick()) dirty = true;
+        if (geoErr != lastGeoErr || wigErr != lastWigErr) {  // aviso do SD aparece mesmo parado
+            lastGeoErr = geoErr;
+            lastWigErr = wigErr;
+            dirty = true;
+        }
 
         uint16_t x, y;
         MapEv ev = mapInput(in, &x, &y);
@@ -2001,7 +2220,13 @@ void runHistoryApp() {
             } else if (y >= HIST_LIST_Y && y < HIST_LIST_Y + HIST_ROWS * HIST_ROW_H) {
                 int idx = histTop + (y - HIST_LIST_Y) / HIST_ROW_H;
                 if (idx < histCount) {
-                    runMapView(histList[idx]);
+                    if (runMapView(histList[idx])) {
+                        int top = histTop;
+                        tft.fillScreen(TFT_BLACK);
+                        scanHistory();
+                        while (top > 0 && top >= histCount) top -= HIST_ROWS;
+                        histTop = top > 0 ? top : 0;
+                    }
                     drawHistoryList();
                     tapLatch = TapLatch();
                 }
@@ -2127,6 +2352,36 @@ void rvDraw(const HistEntry* e, int status) {
     focusSet(rvTargets, n, n - 1, false);
 }
 
+// O arquivo WiGLE com a rede vista por ultimo (data na ultima linha boa do final). Sem data em
+// nenhum: o primeiro da lista. -1 = nao ha arquivo WiGLE.
+int rvNewest() {
+    int best = rvNextWigle(-1);
+    char bestDate[20] = "";
+    char buf[256];
+    for (int i = 0; i < histCount; i++) {
+        if (histList[i].kind != LogKind::Wigle) continue;
+        gpsPoll();
+        File f = SD.open(histList[i].path);
+        if (!f) continue;
+        HistCols cols = history_default_cols(LogKind::Wigle);
+        {
+            LineReader r(f);
+            for (int k = 0; k < 3 && r.next(buf, sizeof(buf)); k++)
+                if (strncmp(buf, "MAC,", 4) == 0) { history_cols_from_header(buf, &cols); break; }
+        }
+        uint32_t size = f.size(), start = size > 512 ? size - 512 : 0;
+        f.seek(start);
+        LineReader r(f);
+        if (start > 0) r.next(buf, sizeof(buf));  // linha cortada
+        char last[20] = "", d[20];
+        while (r.next(buf, sizeof(buf)))
+            if (wigle_date(cols, buf, d)) strcpy(last, d);
+        f.close();
+        if (strcmp(last, bestDate) > 0) { strcpy(bestDate, last); best = i; }
+    }
+    return best;
+}
+
 void runRuViewApp() {
     screenPortrait(false);
     tft.fillScreen(TFT_BLACK);
@@ -2135,7 +2390,7 @@ void runRuViewApp() {
     tft.setTextColor(0x07E0);
     tft.drawString("PROCURANDO ARQUIVOS WIGLE NO SD...", 160, 120);
     scanHistory();
-    int idx = rvNextWigle(-1);
+    int idx = rvNewest();
     int status = idx >= 0 ? rvLoad(histList[idx]) : 0;
     rvDraw(idx >= 0 ? &histList[idx] : nullptr, status);
     tapLatch = TapLatch();

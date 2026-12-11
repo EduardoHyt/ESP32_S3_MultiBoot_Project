@@ -184,6 +184,53 @@ void test_order_wigle_numeric() {
     TEST_ASSERT_FALSE(history_before("/wardrive_9.log", LogKind::Wigle, "/wardrive_10.log", LogKind::Wigle));
 }
 
+struct SlotEntry { char path[72]; LogKind kind; };
+
+void test_slot_com_vaga() {
+    SlotEntry l[2] = {{"/geo/20261201_100000.csv", LogKind::GeoTrack}};
+    TEST_ASSERT_EQUAL(1, history_slot(l, 1, 2, "/geo/20261202_100000.csv", LogKind::GeoTrack));
+}
+
+void test_slot_cheia_sai_o_mais_antigo() {
+    SlotEntry l[2] = {{"/geo/20261202_100000.csv", LogKind::GeoTrack},
+                      {"/geo/20261201_100000.csv", LogKind::GeoTrack}};
+    TEST_ASSERT_EQUAL(1, history_slot(l, 2, 2, "/geo/20261203_100000.csv", LogKind::GeoTrack));
+    TEST_ASSERT_EQUAL(-1, history_slot(l, 2, 2, "/geo/20261130_100000.csv", LogKind::GeoTrack));
+}
+
+void test_slot_trajetos_nao_expulsam_wigle() {
+    SlotEntry l[3] = {{"/wardrive_1.log", LogKind::Wigle},
+                      {"/geo/20261201_100000.csv", LogKind::GeoTrack},
+                      {"/geo/20261202_100000.csv", LogKind::GeoTrack}};
+    TEST_ASSERT_EQUAL(1, history_slot(l, 3, 3, "/geo/20261203_100000.csv", LogKind::GeoTrack));
+}
+
+void test_slot_wigle_entra_no_lugar_de_trajeto() {
+    SlotEntry l[2] = {{"/geo/20261202_100000.csv", LogKind::GeoTrack},
+                      {"/geo/20261201_100000.csv", LogKind::GeoTrack}};
+    TEST_ASSERT_EQUAL(1, history_slot(l, 2, 2, "/wardrive_1.log", LogKind::Wigle));
+}
+
+void test_slot_empate_sai_do_tipo_novo() {
+    SlotEntry l[3] = {{"/geo/20261201_100000.csv", LogKind::GeoTrack},
+                      {"/geo/20261202_100000.csv", LogKind::GeoTrack},
+                      {"/wardrive_1.log", LogKind::Wigle}};
+    TEST_ASSERT_EQUAL(2, history_slot(l, 3, 3, "/wardrive_2.log", LogKind::Wigle));
+    TEST_ASSERT_EQUAL(-1, history_slot(l, 0, 0, "/wardrive_2.log", LogKind::Wigle));
+}
+
+void test_wigle_date() {
+    char d[20];
+    HistCols c = history_default_cols(LogKind::Wigle);
+    TEST_ASSERT_TRUE(wigle_date(c, "AA:BB:CC:DD:EE:FF,Casa,[WPA2],2026-12-10 21:00:05,6,-60,-23.5,-46.6,0,5,WIFI", d));
+    TEST_ASSERT_EQUAL_STRING("2026-12-10 21:00:05", d);
+    TEST_ASSERT_TRUE(wigle_date(c, "AA:BB:CC:DD:EE:FF,Casa, 2,[WPA2],2026-12-10 21:00:05,6,-60,-23.5,-46.6,0,5,WIFI", d));
+    TEST_ASSERT_EQUAL_STRING("2026-12-10 21:00:05", d);
+    TEST_ASSERT_FALSE(wigle_date(c, "AA:BB:CC:DD:EE:FF,Casa,[WPA2],,6,-60,-23.5,-46.6,0,5,WIFI", d));
+    TEST_ASSERT_FALSE(wigle_date(c, "AA:BB:CC:DD:EE:FF,Casa,[WPA2],1970-01-01 00:00:00,6,-60,-23.5,-46.6,0,5,WIFI", d));
+    TEST_ASSERT_FALSE(wigle_date(c, "MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,Type", d));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_classify_geo_track);
@@ -211,5 +258,11 @@ int main() {
     RUN_TEST(test_point_rejects_extra_comma_outside_ssid);
     RUN_TEST(test_cols_from_wigle16_header);
     RUN_TEST(test_cols_header_without_position_keeps_default);
+    RUN_TEST(test_slot_com_vaga);
+    RUN_TEST(test_slot_cheia_sai_o_mais_antigo);
+    RUN_TEST(test_slot_trajetos_nao_expulsam_wigle);
+    RUN_TEST(test_slot_wigle_entra_no_lugar_de_trajeto);
+    RUN_TEST(test_slot_empate_sai_do_tipo_novo);
+    RUN_TEST(test_wigle_date);
     return UNITY_END();
 }

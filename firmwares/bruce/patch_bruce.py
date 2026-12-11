@@ -29,12 +29,13 @@ INC_NEW = INC_OLD + (
     "#if defined(CONFIG_BT_ENABLED)\n"
     "#include <esp_bt.h> // Cyber-Deck: esp_bt_controller_get_status\n"
     "#endif\n"
+    "#include <esp_ota_ops.h> // Cyber-Deck: reinicio no proprio Bruce\n"
 )
 
 # "Low RAM" verdadeiro: depois de desligar o Bluetooth, a memoria interna fica picada
 # (o maior bloco DMA cai de ~69 KB para ~32 KB) e o controlador precisa de ~38 KB
-# seguidos. Em vez do erro, reinicia o Bruce: o otadata continua no app1, entao ele
-# volta no proprio Bruce com a memoria limpa.
+# seguidos. Em vez do erro, reinicia o Bruce. Todo reinicio volta ao launcher (rollback),
+# entao ele se marca como proximo boot e volta no proprio Bruce com a memoria limpa.
 FAIL_OLD = (
     "                  radioLargestDmaBlock(), RADIO_BLE_MIN_DMA_BLOCK);\n"
     "    return false;\n"
@@ -46,6 +47,7 @@ FAIL_NEW = (
     "    log_e(\"cyberdeck: sem memoria para o BLE, reiniciando no Bruce\");\n"
     "    displayWarning(\"Liberando memoria: reiniciando\", false);\n"
     "    delay(1500);\n"
+    "    esp_ota_set_boot_partition(esp_ota_get_running_partition());\n"
     "    esp_restart();\n"
     "    return false;\n"
     "}\n"

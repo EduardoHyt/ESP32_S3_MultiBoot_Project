@@ -1,9 +1,9 @@
 # Checklist da primeira ligação do Cyber-Deck
 
-**Data:** 2026-12-04 · **Base:** `main` em `054ae0e`
+**Data:** 2026-12-04 · **Revisado:** 2026-12-10
 
 Este checklist junta tudo o que os planos deixaram para o aparelho:
-- touch capacitivo, Task 6;
+- touch, Task 6;
 - GPS e histórico;
 - GeoMap e RuView, Tasks 3 e 6;
 - Ghost ESP;
@@ -16,7 +16,7 @@ Siga na ordem. Anote o resultado de cada item (OK, falhou e o que apareceu) na c
 - [ ] Cartão microSD em **FAT32**. Um cartão de 64 GB vem em exFAT e não é lido; formate com GUIFormat ou `mkfs.vfat -F 32`.
 - [ ] Binários em `firmwares/bin/`: `bruce-cyberdeck.bin`, `ghost-cyberdeck.bin` e `marauder-cyberdeck.bin`. Se faltar algum, rode `tools/build_*.sh`.
 - [ ] Testes no PC passando:
-  - `pio test -e native`: 102/102;
+  - `pio test -e native`: todos (187 em 2026-12-10);
   - `cd tools && python -m unittest test_flash_firmwares test_ghost_config test_patch_ghost`.
 - [ ] Porta serial anotada (`COMx`).
 
@@ -64,7 +64,7 @@ Em cada um, teste os dois jeitos. **Esperado:** volta ao menu do launcher.
 - Botão do GPIO 4 para o GND por ~1 s.
 
 24. [ ] **Bruce:** toque longo e botão.
-25. [ ] **Marauder:** toque longo e botão. Atenção: a zona do toque usa as coordenadas cruas do painel (em pé). Confirme qual canto funciona.
+25. [ ] **Marauder:** toque longo e botão.
 26. [ ] **Ghost:** toque longo e botão. O botão funciona desde o boot, mesmo se a tela travar.
 
 ## 7. Varredura real no Marauder e no Bruce
@@ -73,17 +73,17 @@ Em cada um, teste os dois jeitos. **Esperado:** volta ao menu do launcher.
 28. [ ] Repita no **Bruce**.
 29. [ ] **Esperado:** o HIST mostra os dois como `[WIG]`, porque o leitor reconhece o cabeçalho `WigleWifi` ou o nome `wardrive*`. Ao abrir, os pontos aparecem coloridos pelo RSSI.
 30. [ ] RADAR: mostra as 8 redes mais fortes com RSSI, distância estimada e barra. Ele abre o 1º arquivo WiGLE em ordem de **nome**, não de data; com mais de um arquivo, TROCA passa para o próximo.
-31. [ ] O Bruce e o Marauder dividem a partição `spiffs`. Depois de usar os dois, confira que um não apagou as configurações do outro.
+31. [ ] O Bruce usa a partição `spiffs` e o Marauder, a `marauder`. Depois de usar os dois, confira que um não apagou as configurações do outro. Em cada firmware, aperte o RST da placa: tem que voltar ao launcher.
 32. [ ] Se os arquivos estiverem numa pasta de 2º nível (ex.: `/marauder/wardrive/`), o `scanHistory` não os acha, porque só lê a raiz e o 1º nível. Anote: o ajuste é no leitor, não nos firmwares.
 
 ## 8. Ghost ESP no aparelho
 
-33. [ ] **Orientação do touch:** os toques caem onde o dedo está. Se não, ajuste `CONFIG_LV_FT6X36_SWAPXY`, `INVERT_X` e `INVERT_Y` em `firmwares/ghost/sdkconfig.cyberdeck` e rode `bash tools/build_ghost.sh /c/fw/ghost`.
-34. [ ] **Touch depois de ligar a frio:** o Ghost não aciona o RST (GPIO 2) nem o INT (GPIO 17) do touch. Confira que o touch responde logo ao ligar.
+33. [x] **Orientação do touch:** conferida em 2026-12-10 (XPT2046, em pé).
+34. [ ] **Touch depois de ligar a frio:** confira que o touch responde logo ao ligar.
 35. [ ] **SPI compartilhado:** tela, SD, CC1101 e NRF24 funcionam no Ghost, um depois do outro, sem a tela corromper.
-36. [ ] **PN532 no I2C do touch:** leia uma tag NFC e confira que o touch continua respondendo depois.
-37. [ ] **GPS:** o Ghost usa os pinos 43/44 do console serial. Confira se o GPS recebe dados; se o console atrapalhar, passe o console para a USB.
-38. [ ] **Configurações dos outros firmwares:** depois de usar o Ghost, volte ao launcher, ao Bruce e ao Marauder e confira que as configurações continuam lá. A NVS é compartilhada e o Ghost pode apagá-la.
+36. [ ] **PN532 no I2C:** leia uma tag NFC.
+37. [ ] **GPS (GPIO 17):** confira se o Ghost recebe dados.
+38. [ ] **Configurações dos outros firmwares:** depois de usar o Ghost, volte ao launcher, ao Bruce e ao Marauder e confira que as configurações continuam lá. A NVS é compartilhada: o "Factory Reset" do Ghost a apaga para todos.
 39. [ ] Erro de coredump a cada boot no log do Ghost: é esperado por enquanto, porque não existe partição de coredump.
 
 ## 9. Memória com arquivo grande (GeoMap, Task 6)

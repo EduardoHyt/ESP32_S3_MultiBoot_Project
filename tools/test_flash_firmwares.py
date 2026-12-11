@@ -1,6 +1,10 @@
 import os
 import struct
+import tempfile
+import shutil
 import unittest
+from datetime import datetime
+from unittest import mock
 
 import flash_firmwares as ff
 
@@ -30,6 +34,10 @@ def merged_image(app, app_off=0x10000, app_size=0x100000):
     return bytes(data)
 
 
+def D(n):
+    return datetime(2026, 12, 10, 12, 0, n)
+
+
 class PartitionsTest(unittest.TestCase):
     def test_parse_real_csv(self):
         with open(os.path.join(ROOT, "partitions.csv"), encoding="utf-8") as f:
@@ -38,10 +46,10 @@ class PartitionsTest(unittest.TestCase):
         self.assertEqual(parts["app2"], (0x5D0000, 0x400000))
         self.assertEqual(parts["app3"], (0x9D0000, 0x280000))
         # Sem sobreposicao e sem sobra: cada particao comeca onde a anterior termina.
-        order = ["app1", "app2", "app3", "app4", "spiffs"]
+        order = ["app1", "app2", "app3", "app4", "nvs", "spiffs", "marauder"]
         for a, b in zip(order, order[1:]):
             self.assertEqual(parts[a][0] + parts[a][1], parts[b][0], a + "->" + b)
-        self.assertEqual(parts["spiffs"][0] + parts["spiffs"][1], 0x1000000)  # 16 MB
+        self.assertEqual(parts["marauder"][0] + parts["marauder"][1], 0x1000000)  # 16 MB
 
 
 class ImageTest(unittest.TestCase):
@@ -97,6 +105,118 @@ class CommandTest(unittest.TestCase):
     def test_build_write_args_only_some(self):
         parts = {"app1": (0x190000, 1), "app2": (0x510000, 1), "app3": (0x890000, 1)}
         self.assertEqual(ff.build_write_args(parts, {"marauder": "m.bin"}), ["0x890000", "m.bin"])
+
+
+class CopiasTest(unittest.TestCase):
+    def setUp(self):
+        self.p = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.p)
+
+    def test_guarda_tres_e_so_do_firmware(self):
+        ff.guardar(self.p, "ghost", b"g", D(0))
+        outro = os.path.join(self.p, "bruce-meu.bin")
+        open(outro, "wb").close()
+        for n in range(1, 6):
+            ff.guardar(self.p, "bruce", bytes([n]), D(n))
+        self.assertEqual(len(ff.copias(self.p, "bruce")), 3)
+        self.assertEqual(len(ff.copias(self.p, "ghost")), 1)
+        self.assertTrue(os.path.exists(outro))
+
+    def test_nao_guarda_repetido(self):
+        self.assertTrue(ff.guardar(self.p, "bruce", b"a", D(1)))
+        self.assertFalse(ff.guardar(self.p, "bruce", b"a", D(2)))
+
+    def test_anterior(self):
+        self.assertIsNone(ff.anterior(self.p, "bruce"))
+        ff.guardar(self.p, "bruce", b"a", D(1))
+        self.assertIsNone(ff.anterior(self.p, "bruce"))
+        ff.guardar(self.p, "bruce", b"b", D(2))
+        with open(ff.anterior(self.p, "bruce"), "rb") as f:
+            self.assertEqual(f.read(), b"a")
+
+
+class GravarTest(unittest.TestCase):
+    CMD = ["esptool", "--chip", "esp32s3", "write_flash", "0x0", "x"]
+
+    def test_falha_tenta_uma_vez_em_modo_manual(self):
+        vistos = []
+
+        def rodar(cmd):
+            vistos.append(cmd)
+            return 2 if len(vistos) == 1 else 0
+
+        self.assertEqual(ff.gravar(self.CMD, False, lambda: None, rodar), 0)
+        i = vistos[1].index("--before")
+        self.assertEqual(vistos[1][i + 1], "no_reset")
+        self.assertLess(i, vistos[1].index("write_flash"))
+
+    def test_sem_terminal_nao_espera(self):
+        vistos = []
+        self.assertEqual(ff.gravar(self.CMD, False, None, lambda cmd: vistos.append(cmd) or 2), 2)
+        self.assertEqual(len(vistos), 1)
+
+    def test_manual_ja_comeca_sem_reset(self):
+        vistos = []
+        ff.gravar(self.CMD, True, lambda: None, lambda cmd: vistos.append(cmd) or 0)
+        self.assertEqual(len(vistos), 1)
+        self.assertIn("no_reset", vistos[0])
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self):
+        self.p = tempfile.mkdtemp()
+        self.bin = os.path.join(self.p, "x.bin")
+        with open(self.bin, "wb") as f:
+            f.write(app_image())
+        self.copias = os.path.join(self.p, "gravados")
+
+    def tearDown(self):
+        shutil.rmtree(self.p)
+
+    def roda(self, rc, *args):
+        with mock.patch.object(ff, "GRAVADOS", self.copias), \
+             mock.patch.object(ff, "find_esptool", return_value=["esptool"]), \
+             mock.patch.object(ff, "gravar", return_value=rc) as g:
+            return ff.main(["--port", "COM9"] + list(args)), g
+
+    def test_sucesso_copia(self):
+        rc, g = self.roda(0, "--launcher", self.bin)
+        self.assertEqual(rc, 0)
+        self.assertIn("0x10000", g.call_args[0][0])
+        self.assertEqual(len(ff.copias(self.copias, "launcher")), 1)
+
+    def test_falha_nao_copia(self):
+        rc, _ = self.roda(2, "--bruce", self.bin)
+        self.assertEqual(rc, 2)
+        self.assertEqual(ff.copias(self.copias, "bruce"), [])
+
+    def test_dry_run_nao_copia(self):
+        self.roda(0, "--bruce", self.bin, "--dry-run")
+        self.assertEqual(ff.copias(self.copias, "bruce"), [])
+
+    def test_erro_ao_copiar_e_so_aviso(self):
+        with mock.patch.object(ff, "guardar", side_effect=OSError("cheio")):
+            rc, _ = self.roda(0, "--bruce", self.bin)
+        self.assertEqual(rc, 0)
+
+    def test_voltar_grava_a_penultima(self):
+        ff.guardar(self.copias, "bruce", app_image(), D(1))
+        ff.guardar(self.copias, "bruce", b"b", D(2))
+        rc, g = self.roda(0, "--voltar", "bruce")
+        self.assertEqual(rc, 0)
+        self.assertIn("0x190000", g.call_args[0][0])
+
+    def test_voltar_sem_penultima_recusa(self):
+        with self.assertRaises(SystemExit):
+            self.roda(0, "--voltar", "bruce")
+
+    def test_voltar_com_arquivo_do_mesmo_firmware_recusa(self):
+        ff.guardar(self.copias, "bruce", app_image(), D(1))
+        ff.guardar(self.copias, "bruce", b"b", D(2))
+        with self.assertRaises(SystemExit):
+            self.roda(0, "--voltar", "bruce", "--bruce", self.bin)
 
 
 if __name__ == "__main__":
