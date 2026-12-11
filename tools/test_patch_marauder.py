@@ -42,6 +42,12 @@ FAKE = {
     ),
     "esp32_marauder.ino": pm.INO_INCLUDE_OLD + "\n" + pm.INO_LOOP_OLD + "\n}\n",
     "SDInterface.cpp": SD_FAKE,
+    "WiFiScan.cpp": (
+        "#include \"WiFiScan.h\"\n\n"
+        "void WiFiScan::executeBLESpam(EBLEPayloadType type) {\n  #ifdef HAS_BT\n"
+        "    uint32_t now_time = millis();\n"
+        "    NimBLEDevice::init(\"\");\n    NimBLEDevice::deinit();\n  #endif\n}\n"
+    ),
     "MenuFunctions.cpp": (
         pm.MENU_INC_OLD + "\nvoid MenuFunctions::main(uint32_t currentTime)\n{\n"
         + pm.MENU_BACK_OLD + "\n  boolean pressed = false;\n}\n"
@@ -137,6 +143,17 @@ class TestPatchMarauder(unittest.TestCase):
                       "#define TFT_RGB_ORDER TFT_BGR", "#define TOUCH_CS 2"):
             self.assertIn(linha, u)
         self.assertNotIn("ILI9341_DRIVER", u)
+
+    def test_ble_spam_sem_init_deinit_por_pacote(self):
+        self.run_patch()
+        s = self.read("WiFiScan.cpp")
+        i = s.index("#ifdef MARAUDER_CYBERDECK")
+        j = s.index("return;", i)
+        bloco = s[i:j]
+        self.assertIn("NimBLEDevice::setOwnAddr(cdMac);", bloco)
+        self.assertIn("cdMac[5] |= 0xC0;", bloco)  # aleatorio estatico
+        self.assertNotIn("NimBLEDevice::deinit", bloco)  # sem deinit por pacote no caminho do Cyber-Deck
+        self.assertIn("this->GetUniversalAdvertisementData(type)", bloco)
 
     def test_idempotente(self):
         self.run_patch()

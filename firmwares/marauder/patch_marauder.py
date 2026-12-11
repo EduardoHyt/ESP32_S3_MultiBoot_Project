@@ -12,6 +12,8 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
 - SDInterface.cpp: SD no mesmo SPIClass da tela (TFT_eSPI::getSPIinstance) e atualizacao pelo
   SD desligada (runUpdate). Ela grava na particao OTA seguinte a do Marauder (app3 -> app4),
   que nao e dele; atualize pelo PC (flash_firmwares.py).
+- WiFiScan.cpp: BLE Spam sem init/deinit por pacote (inicia o NimBLE uma vez e troca so o
+  endereco por setOwnAddr); o init/deinit por pacote reiniciava a placa (watchdog do radio).
 - MenuFunctions.cpp: esquerda/RST do joystick voltam ao menu anterior; cima, baixo, MID e
   direita entram pela leitura do touch (cyberdeck_exit.h).
 - Copia exit_logic.h, launcher_exit.h, screen_layout.h, joystick_logic.h e cyberdeck_exit.h
@@ -143,6 +145,13 @@ SD_BEGIN_NEW = ("    #elif defined(MARAUDER_CYBERDECK)\n"
                 "      // Cyber-Deck: mesmo SPI da tela (o SPI global nos mesmos pinos derrubaria o barramento)\n"
                 "      if (!SD.begin(SD_CS, TFT_eSPI::getSPIinstance())) {\n") + SD_BEGIN_OLD
 
+BLE_SPAM_OLD = (
+    'void WiFiScan::executeBLESpam(EBLEPayloadType type) {\n  #ifdef HAS_BT\n    uint32_t now_time = millis();\n'
+)
+BLE_SPAM_NEW = (
+    'void WiFiScan::executeBLESpam(EBLEPayloadType type) {\n  #ifdef HAS_BT\n  #ifdef MARAUDER_CYBERDECK\n    // Cyber-Deck: inicia o NimBLE UMA vez e so troca o endereco aleatorio por pacote\n    // (setOwnAddr). O init/deinit por pacote do upstream estressa o radio e um watchdog\n    // reinicia a placa (rst:0xc em wdev_dump_rx_linked_list). shutdownBLE() desliga ao parar.\n    {\n      uint8_t cdMac[6];\n      generateRandomMac(cdMac);\n      cdMac[5] |= 0xC0;  // aleatorio estatico: ble_hs_id_set_rnd exige os 2 bits do topo em 1\n      if (!this->ble_initialized) {\n        NimBLEDevice::init("");\n        #ifdef HAS_NIMBLE_2\n          if (!NimBLEDevice::setPower(20))\n            Serial.println("Failed to set NimBLE output power");\n        #endif\n        NimBLEDevice::setOwnAddr(cdMac);\n        NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);\n        NimBLEServer *pServer = NimBLEDevice::createServer();\n        pAdvertising = pServer->getAdvertising();\n        this->ble_initialized = true;\n      } else {\n        NimBLEDevice::setOwnAddr(cdMac);\n      }\n      NimBLEAdvertisementData advertisementData = this->GetUniversalAdvertisementData(type);\n      pAdvertising->setAdvertisementData(advertisementData);\n      pAdvertising->start();\n      delay(10);\n      pAdvertising->stop();\n    }\n    return;\n  #endif\n    uint32_t now_time = millis();\n'
+)
+
 # SDInterface::runUpdate: sai antes de abrir o .bin (o menu cai em "update falhou", que tem voltar).
 SD_UPDATE_OLD = "void SDInterface::runUpdate(String file_name) {\n"
 SD_UPDATE_NEW = SD_UPDATE_OLD + """  #ifdef MARAUDER_CYBERDECK
@@ -192,6 +201,9 @@ def main():
         (TOUCH_OLD, TOUCH_NEW, False),
         (CAL_PORTRAIT_OLD, cal_new(CAL_PORTRAIT_OLD, portrait), False),
         (CAL_LANDSCAPE_OLD, cal_new(CAL_LANDSCAPE_OLD, landscape), False),
+    ])
+    patch_file(os.path.join(sketch, "WiFiScan.cpp"), [
+        (BLE_SPAM_OLD, BLE_SPAM_NEW, False),
     ])
     patch_file(os.path.join(sketch, "MenuFunctions.cpp"), [
         (MENU_INC_OLD, MENU_INC_NEW, False),
