@@ -57,11 +57,28 @@ DECL_NEW = DECL_OLD + (
     "void displayWarning(const String &txt, bool waitKeyPress); // Cyber-Deck (core/display.h)\n"
 )
 
+# BLE Spam: ao sair, o Bruce desligava a pilha Bluetooth (BLEDevice::deinit). Isso pica a
+# memoria interna e, na proxima entrada, o controlador nao cabe: caia no reinicio acima toda
+# vez (e o Bruce ficava marcado como proximo boot). Agora so para de anunciar (o stop e o
+# endereco publico ja vem antes) e deixa a pilha ligada; a reentrada ve o BLE ligado e abre
+# na hora. O Bluetooth fica ligado ate sair do Bruce (o launcher reinicia tudo).
+BLE_SPAM = os.path.join("src", "modules", "ble", "ble_spam.cpp")
+SPAM_OLD = (
+    "    // FIX: Always deinit - self-contained module\n"
+    "    BLEDevice::deinit();\n"
+    "}\n"
+)
+SPAM_NEW = (
+    "    // Cyber-Deck: sem deinit (picava a memoria e a reentrada reiniciava a placa)\n"
+    "}\n"
+)
+
 PATCHES = [
     (RADIO_MEM, INC_OLD, INC_NEW),
     (RADIO_MEM, DECL_OLD, DECL_NEW),
     (RADIO_MEM, BLE_OLD, BLE_NEW),
     (RADIO_MEM, FAIL_OLD, FAIL_NEW),
+    (BLE_SPAM, SPAM_OLD, SPAM_NEW),
 ]
 
 
@@ -93,7 +110,7 @@ def main(bruce):
         files[path][0] = text.replace(old, new)
     for path, (text, crlf) in files.items():
         _write(path, text, crlf)
-    print("patch_bruce: ok (Low RAM falso do BLE)")
+    print("patch_bruce: ok (Low RAM falso do BLE, BLE Spam sem deinit)")
 
 
 if __name__ == "__main__":

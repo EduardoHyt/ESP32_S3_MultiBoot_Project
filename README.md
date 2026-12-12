@@ -20,7 +20,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 - `tools/mapa/`: Gerador do mapa offline da Grande SP (ver "Mapa offline").
 - `firmwares/`: Configuração e patches do Bruce, do Ghost e do Marauder para a placa.
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
-- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.2 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
+- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.3-pre4 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
 - `include/ruview_logic.h`: Lógica pura do RuView (redes mais fortes, distância, barra).

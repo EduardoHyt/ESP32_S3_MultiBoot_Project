@@ -1,4 +1,4 @@
-"""Aplica o "sair" e os ajustes da tela do Cyber-Deck, desliga o OTA e pula o SD no boot no Ghost ESP v2.2.2.
+"""Aplica o "sair" e os ajustes da tela do Cyber-Deck, desliga o OTA e pula o SD no boot no Ghost ESP (v2.2.3-pre4; as ancoras sao as mesmas da v2.2.2).
 
 Uso: python patch_ghost.py <pasta_do_ghost> <include_do_projeto>
 

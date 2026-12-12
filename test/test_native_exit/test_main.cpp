@@ -103,6 +103,29 @@ void test_button_millis_wraparound() {
     exit_button_update(h, true, 0xFFFFFE00u);
     TEST_ASSERT_TRUE(exit_button_update(h, true, 0x00000200u));
 }
+void test_rst_tap_quick_press_on_release() {
+    RstTap t;
+    TEST_ASSERT_FALSE(rst_tap_update(t, true, 0));    // uma leitura so
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 10));  // soltou, ainda filtrando
+    TEST_ASSERT_TRUE(rst_tap_update(t, false, 30));   // soltura firme = voltar
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 60));  // so uma vez
+}
+void test_rst_tap_bounce_single() {
+    RstTap t;
+    rst_tap_update(t, true, 0);
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 10));
+    TEST_ASSERT_FALSE(rst_tap_update(t, true, 20));   // repique
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 80));
+    TEST_ASSERT_TRUE(rst_tap_update(t, false, 100));
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 200));
+}
+void test_rst_tap_hold_is_not_back() {
+    RstTap t;
+    rst_tap_update(t, true, 0);
+    rst_tap_update(t, true, 1200);
+    rst_tap_update(t, false, 1210);
+    TEST_ASSERT_FALSE(rst_tap_update(t, false, 1240));
+}
 void test_button_can_fire_again_after_release() {
     ExitHold h;
     exit_button_update(h, true, 0);
@@ -137,5 +160,8 @@ int main() {
     RUN_TEST(test_button_millis_wraparound);
     RUN_TEST(test_button_can_fire_again_after_release);
     RUN_TEST(test_button_pin_is_gpio4);
+    RUN_TEST(test_rst_tap_quick_press_on_release);
+    RUN_TEST(test_rst_tap_bounce_single);
+    RUN_TEST(test_rst_tap_hold_is_not_back);
     return UNITY_END();
 }

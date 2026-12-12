@@ -219,9 +219,9 @@ class BridgeSourceTest(unittest.TestCase):
         self.assertIn("exit_hold_update", body)
 
     def test_button_task_reports_back(self):
-        # mesma logica do launcher/Bruce: toque rapido = voltar, segurado = launcher
+        # toque rapido = voltar (decidido ao soltar, rst_tap_update), segurado = launcher
         body = self._body("static void cyberdeck_exit_button_task")
-        self.assertIn("joy_update(js, pressed ? JOY_BACK : 0,", body)
+        self.assertIn("rst_tap_update(tap, pressed,", body)
         self.assertIn("s_back_requested = true", body)
 
     def test_button_task_reboots_with_enough_stack(self):

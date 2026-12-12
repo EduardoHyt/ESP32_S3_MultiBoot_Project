@@ -12,7 +12,7 @@
 set -euo pipefail
 
 GHOST_REPO=https://github.com/GhostESP-Revival/GhostESP.git
-GHOST_COMMIT=98d92efb8202cb4139e995600e4357ae50bbaab6   # tag v2.2.2 (2026-10-15)
+GHOST_COMMIT=51b5c8beeda98496792f8f1d998002d9ab47831e   # tag v2.2.3-pre4 (2026-11-16; antes v2.2.2, 98d92efb)
 # Base da placa; os overrides do Cyber-Deck vao depois dela no sdkconfig.defaults
 BASE_CONFIG=configs/sdkconfig.crowpanel_advance28
 

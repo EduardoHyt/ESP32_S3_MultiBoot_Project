@@ -21,6 +21,16 @@ RADIO_MEM = (
     "    return false;\n"
     "}\n"
 )
+BLE_SPAM = (
+    "static void bleSpamDeinitAdvertiser() {\n"
+    "    NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_PUBLIC);\n"
+    "    // FIX: Always deinit - self-contained module\n"
+    "    BLEDevice::deinit();\n"
+    "}\n"
+    "static void outra() {\n"
+    "    BLEDevice::deinit();\n"
+    "}\n"
+)
 
 
 class PatchBruceTest(unittest.TestCase):
@@ -30,6 +40,10 @@ class PatchBruceTest(unittest.TestCase):
         self.path = os.path.join(self.dir, "src", "core", "radio_mem.h")
         with open(self.path, "w", encoding="utf-8", newline="\r\n") as f:
             f.write(RADIO_MEM)
+        os.makedirs(os.path.join(self.dir, "src", "modules", "ble"))
+        self.spam = os.path.join(self.dir, "src", "modules", "ble", "ble_spam.cpp")
+        with open(self.spam, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(BLE_SPAM)
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -59,6 +73,16 @@ class PatchBruceTest(unittest.TestCase):
         self.assertIn("#include <esp_ota_ops.h>", text)
         marca = "esp_ota_set_boot_partition(esp_ota_get_running_partition());"
         self.assertLess(text.index(marca), text.index("esp_restart();"))
+
+    def test_ble_spam_sai_sem_deinit(self):
+        patch_bruce.main(self.dir)
+        with open(self.spam, "rb") as f:
+            text = f.read().decode("utf-8").replace("\r\n", "\n")
+        fim = text.index("static void outra()")
+        # so a saida do BLE Spam perde o deinit; o endereco publico continua
+        self.assertNotIn("BLEDevice::deinit();", text[:fim])
+        self.assertIn("setOwnAddrType(BLE_OWN_ADDR_PUBLIC);", text[:fim])
+        self.assertIn("BLEDevice::deinit();", text[fim:])
 
     def test_idempotente_e_mantem_crlf(self):
         patch_bruce.main(self.dir)
