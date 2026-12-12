@@ -17,6 +17,16 @@ INCLUDE = os.path.join(PROJ, "include")
 
 # Trechos literais do Ghost v2.2.2 (commit 98d92efb), so o necessario para as ancoras.
 FAKE = {
+    "main/managers/views/options_screen.c": (
+        "    } else if (event->type == INPUT_TYPE_JOYSTICK) {\n"
+        "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n"
+        "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON) {\n"
+        "        back_event_cb(NULL);\n"
+        "#endif\n"
+        "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n"
+        "    encoder_only();\n"
+        "#endif\n"
+    ),
     "main/CMakeLists.txt": (
         'file(GLOB_RECURSE app_sources \n    "${CMAKE_SOURCE_DIR}/main/*.c"\n)\n'
         'list(FILTER app_sources EXCLUDE REGEX "managers/nfc/flipper_parsers/.*\\\\.c")\n'
@@ -163,6 +173,23 @@ class PatchGhostTest(unittest.TestCase):
         self.assertIn("if (cyberdeck_back_take()) {", body)
         self.assertIn("INPUT_TYPE_EXIT_BUTTON", body)
         self.assertIn("set_backlight_brightness(100);", body)  # tela apagada: so acende
+
+    def test_views_exit_button_with_joystick(self):
+        """O voltar do RST (INPUT_TYPE_EXIT_BUTTON) vale nas telas com joystick, so nos blocos do botao."""
+        patch_ghost.patch(self.root, INCLUDE)
+        src = read(self.root, "main/managers/views/options_screen.c")
+        self.assertIn("|| defined(CONFIG_USE_JOYSTICK) /* Cyber-Deck: RST = voltar */\n"
+                      "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON)", src)
+        # o bloco que so e do encoder continua igual
+        self.assertIn("#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n    encoder_only();", src)
+
+    def test_views_missing_anchor_fails(self):
+        path = os.path.join(self.root, "main", "managers", "views", "options_screen.c")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("// sem o botao de sair\n")
+        with self.assertRaises(SystemExit) as ctx:
+            patch_ghost.patch(self.root, INCLUDE)
+        self.assertIn("options_screen.c", str(ctx.exception))
 
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
