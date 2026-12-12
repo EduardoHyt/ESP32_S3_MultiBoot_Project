@@ -7,7 +7,7 @@
 #include <string.h>
 
 constexpr const char WIGLE_PRE_HEADER[] =
-    "WigleWifi-1.4,appRelease=1.0,model=CyberDeck,release=1.0,device=ESP32-S3,display=ILI9341,"
+    "WigleWifi-1.4,appRelease=1.0,model=CyberDeck,release=1.0,device=ESP32-S3,display=ST7789,"
     "board=ESP32-S3,brand=CyberDeck";
 constexpr const char WIGLE_COL_HEADER[] =
     "MAC,SSID,AuthMode,FirstSeen,Channel,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,Type";

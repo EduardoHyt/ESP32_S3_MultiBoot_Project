@@ -424,8 +424,18 @@ void loop() {
                 digitalWrite(PIN_TFT_BL, HIGH);
                 lastInputMs = millis();
                 tapLatch = TapLatch();
+                return;
             }
-            idle(55);
+            // Apagada: so percebe o toque/joystick (sem idle: o joystick moveria o cursor)
+            uint32_t start = millis();
+            do {
+                gpsPoll();
+                geoRecTick();
+                uint16_t tx, ty;
+                if (xpt2046_tap(&tx, &ty)) lastInputMs = millis();
+                joyPoll();  // atualiza lastInputMs
+                delay(5);
+            } while (millis() - start < 55);
             return;
         }
         if (millis() - lastInputMs >= MENU_OFF_MS) {
@@ -2164,7 +2174,10 @@ void runLiveMap() {
             else if (geoRectHit(x, y, MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
             else if (geoRectHit(x, y, LIVE_REC_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 if (geoRec) geoRecStop();
-                else geoRecStart();
+                else {
+                    geoRecStart();
+                    wigErr = nullptr;  // REC de novo: o log de Wi-Fi tenta de novo apos um erro
+                }
             } else if (geoRectHit(x, y, LIVE_CTR_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 liveFollow = true;
                 if (fix) { mapView.cx17 = gx; mapView.cy17 = gy; }
