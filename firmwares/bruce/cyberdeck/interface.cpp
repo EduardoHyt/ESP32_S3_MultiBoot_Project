@@ -183,8 +183,12 @@ void _post_setup_gpio() {
 
 void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
 
+// Marcada pelo teclado do Bruce enquanto ele esta aberto (patch_bruce.py, mykeyboard.cpp).
+bool cdKeyboardOpen = false;
+
 // Joystick -> comandos do Bruce. So Prev/Next (sem Up/Down juntos: varias telas aceitam os
 // dois e andariam duas vezes). Cima/baixo segurados repetem (joy_update).
+// No teclado (modo de 5 botoes): esq/dir = Prev/Next na linha, cima/baixo = Up/Down.
 static void cdJoystick() {
     static JoyState js;
     uint8_t m = 0;
@@ -200,8 +204,14 @@ static void cdJoystick() {
     AnyKeyPress = true;
     switch (e) {
         case JoyEvent::Up:
+            if (cdKeyboardOpen) UpPress = true;
+            else PrevPress = true;
+            break;
         case JoyEvent::Left: PrevPress = true; break;
         case JoyEvent::Down:
+            if (cdKeyboardOpen) DownPress = true;
+            else NextPress = true;
+            break;
         case JoyEvent::Right: NextPress = true; break;
         case JoyEvent::Select: SelPress = true; break;
         case JoyEvent::Back: EscPress = true; break;

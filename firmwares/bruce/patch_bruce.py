@@ -73,12 +73,36 @@ SPAM_NEW = (
     "}\n"
 )
 
+# Teclado (ex.: senha do "Connect to Wifi"): a placa usa o modo de 5 botoes do teclado
+# (HAS_5_BUTTONS no cyberdeck.ini), que anda na linha com Prev/Next e entre linhas com
+# Up/Down. Fora do teclado o joystick manda so Prev/Next (varias telas aceitam os dois e
+# andariam duas vezes); a marca cdKeyboardOpen diz ao cdJoystick() que o teclado esta
+# aberto. A guarda apaga a marca em qualquer saida da funcao.
+KEYBOARD = os.path.join("src", "core", "mykeyboard.cpp")
+KBD_DECL_OLD = "template <int KeyboardHeight, int KeyboardWidth>\nString generalKeyboard(\n"
+KBD_DECL_NEW = (
+    "// Cyber-Deck: o joystick usa cima/baixo como Up/Down enquanto o teclado esta aberto\n"
+    "extern bool cdKeyboardOpen;\n"
+    "struct CdKeyboardGuard {\n"
+    "    CdKeyboardGuard() { cdKeyboardOpen = true; }\n"
+    "    ~CdKeyboardGuard() { cdKeyboardOpen = false; }\n"
+    "};\n"
+) + KBD_DECL_OLD
+KBD_GUARD_OLD = "    resetTftDisplay();\n    touchPoint.Clear();\n\n    /* SUPPORT VARIABLES */\n"
+KBD_GUARD_NEW = (
+    "    resetTftDisplay();\n    touchPoint.Clear();\n"
+    "    CdKeyboardGuard cdKbdGuard; // Cyber-Deck\n"
+    "\n    /* SUPPORT VARIABLES */\n"
+)
+
 PATCHES = [
     (RADIO_MEM, INC_OLD, INC_NEW),
     (RADIO_MEM, DECL_OLD, DECL_NEW),
     (RADIO_MEM, BLE_OLD, BLE_NEW),
     (RADIO_MEM, FAIL_OLD, FAIL_NEW),
     (BLE_SPAM, SPAM_OLD, SPAM_NEW),
+    (KEYBOARD, KBD_DECL_OLD, KBD_DECL_NEW),
+    (KEYBOARD, KBD_GUARD_OLD, KBD_GUARD_NEW),
 ]
 
 
@@ -110,7 +134,7 @@ def main(bruce):
         files[path][0] = text.replace(old, new)
     for path, (text, crlf) in files.items():
         _write(path, text, crlf)
-    print("patch_bruce: ok (Low RAM falso do BLE, BLE Spam sem deinit)")
+    print("patch_bruce: ok (Low RAM falso do BLE, BLE Spam sem deinit, joystick no teclado)")
 
 
 if __name__ == "__main__":

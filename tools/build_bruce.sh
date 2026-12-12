@@ -28,9 +28,9 @@ mkdir -p "$DIR/boards/cyberdeck"
 cp "$PROJ"/firmwares/bruce/cyberdeck/* "$DIR/boards/cyberdeck/"
 cp "$PROJ/include/exit_logic.h" "$PROJ/include/launcher_exit.h" "$PROJ/include/screen_layout.h" "$PROJ/include/joystick_logic.h" "$DIR/boards/cyberdeck/"
 
-# Ajustes no codigo do Bruce (Low RAM falso do BLE); idempotente
+# Ajustes no codigo do Bruce (BLE e joystick no teclado); idempotente
 # parte do zero a cada build (o patch muda entre versoes do projeto)
-git -C "$DIR" checkout -q -- src/core/radio_mem.h
+git -C "$DIR" checkout -q -- src/core/radio_mem.h src/modules/ble/ble_spam.cpp src/core/mykeyboard.cpp
 "$PY" "$PROJ/firmwares/bruce/patch_bruce.py" "$DIR"
 
 cd "$DIR"
