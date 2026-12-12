@@ -23,7 +23,7 @@
 
 // --- GDO / IRQ Pins ---
 #define PIN_CC1101_GDO0  16
-#define PIN_TOUCH_IRQ    17  // T_IRQ do XPT2046 (reservado: o codigo le por pressao)
+// T_IRQ do XPT2046: sem ligacao (o codigo le o toque por pressao).
 
 // --- I2C Bus (PN532 NFC/RFID @0x24) ---
 #define PIN_I2C_SDA       8
@@ -32,8 +32,10 @@
 #define PIN_TOUCH_CS      2
 
 // --- UART1 (u-blox NEO-M8N GPS) ---
-#define PIN_GPS_RX       44  // Conectar ao TX do GPS
-#define PIN_GPS_TX       43  // Conectar ao RX do GPS
+// So o fio TX do GPS e ligado. Fora do 43/44: sao a UART0 do CH343 (USB "COM"), e o GPS ali
+// atrapalhava a gravacao e o log.
+#define PIN_GPS_RX       17  // Conectar ao TX do GPS
+#define PIN_GPS_TX       (-1)  // RX do GPS sem ligacao: ninguem envia nada a ele
 
 // --- Infrared (IR TX / RX) ---
 #define PIN_IR_TX        38

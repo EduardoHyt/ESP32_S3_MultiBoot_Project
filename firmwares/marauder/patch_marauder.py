@@ -16,6 +16,8 @@ Uso: python patch_marauder.py <dir_do_marauder> <dir_include_do_projeto>
   endereco por setOwnAddr); o init/deinit por pacote reiniciava a placa (watchdog do radio).
 - MenuFunctions.cpp: esquerda/RST do joystick voltam ao menu anterior; cima, baixo, MID e
   direita entram pela leitura do touch (cyberdeck_exit.h).
+- settings.cpp: SPIFFS na particao "marauder" (a "spiffs" e do Bruce).
+- .ino: nao confirma o app no boot; qualquer reinicio volta ao launcher (rollback).
 - Copia exit_logic.h, launcher_exit.h, screen_layout.h, joystick_logic.h e cyberdeck_exit.h
   para o sketch.
 Idempotente: rodar de novo nao duplica nada.
@@ -55,11 +57,12 @@ OVERRIDE = """
   #undef I2C_SCL
   #define I2C_SDA 8
   #define I2C_SCL 18
-  // GPS NEO-M8N: placa transmite no 43 e recebe no 44.
+  // GPS NEO-M8N: no Marauder, GPS_TX e o TX do modulo (a entrada da placa). GPS_RX sem ligacao:
+  // assim o Marauder nao muda a velocidade do GPS para 115200 (o launcher le a 9600).
   #undef GPS_TX
   #undef GPS_RX
-  #define GPS_TX 43
-  #define GPS_RX 44
+  #define GPS_TX 17
+  #define GPS_RX -1
   // MicroSD no SPI compartilhado com a tela.
   #undef SD_CS
   #define SD_CS 5
@@ -135,7 +138,9 @@ def touch_cal(include):
 
 # loop() do Marauder: le o botao fisico mesmo sem touch (trechos de esp32_marauder.ino)
 INO_INCLUDE_OLD = '#include "configs.h"\n'
-INO_INCLUDE_NEW = '#include "configs.h"\n#include "cyberdeck_exit.h"\n'
+INO_INCLUDE_NEW = ('#include "configs.h"\n#include "cyberdeck_exit.h"\n'
+                   "// Cyber-Deck: sem confirmar o app, qualquer reinicio volta ao launcher (rollback).\n"
+                   'extern "C" bool verifyRollbackLater() { return true; }\n')
 INO_LOOP_OLD = "void loop()\n{\n  currentTime = millis();"
 INO_LOOP_NEW = "void loop()\n{\n  CYBERDECK_EXIT_BUTTON();\n  currentTime = millis();"
 
@@ -151,6 +156,12 @@ BLE_SPAM_OLD = (
 BLE_SPAM_NEW = (
     'void WiFiScan::executeBLESpam(EBLEPayloadType type) {\n  #ifdef HAS_BT\n  #ifdef MARAUDER_CYBERDECK\n    // Cyber-Deck: inicia o NimBLE UMA vez e so troca o endereco aleatorio por pacote\n    // (setOwnAddr). O init/deinit por pacote do upstream estressa o radio e um watchdog\n    // reinicia a placa (rst:0xc em wdev_dump_rx_linked_list). shutdownBLE() desliga ao parar.\n    {\n      uint8_t cdMac[6];\n      generateRandomMac(cdMac);\n      cdMac[5] |= 0xC0;  // aleatorio estatico: ble_hs_id_set_rnd exige os 2 bits do topo em 1\n      if (!this->ble_initialized) {\n        NimBLEDevice::init("");\n        #ifdef HAS_NIMBLE_2\n          if (!NimBLEDevice::setPower(20))\n            Serial.println("Failed to set NimBLE output power");\n        #endif\n        NimBLEDevice::setOwnAddr(cdMac);\n        NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);\n        NimBLEServer *pServer = NimBLEDevice::createServer();\n        pAdvertising = pServer->getAdvertising();\n        this->ble_initialized = true;\n      } else {\n        NimBLEDevice::setOwnAddr(cdMac);\n      }\n      NimBLEAdvertisementData advertisementData = this->GetUniversalAdvertisementData(type);\n      pAdvertising->setAdvertisementData(advertisementData);\n      pAdvertising->start();\n      delay(10);\n      pAdvertising->stop();\n    }\n    return;\n  #endif\n    uint32_t now_time = millis();\n'
 )
+
+# settings.cpp: SPIFFS na particao propria (a "spiffs" e o LittleFS do Bruce)
+SPIFFS_OLD = "  if (!SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED)) {\n"
+SPIFFS_NEW = ("  #ifdef MARAUDER_CYBERDECK\n"
+              '  if (!SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED, "/spiffs", 10, "marauder")) {\n'
+              "  #else\n" + SPIFFS_OLD + "  #endif\n")
 
 # SDInterface::runUpdate: sai antes de abrir o .bin (o menu cai em "update falhou", que tem voltar).
 SD_UPDATE_OLD = "void SDInterface::runUpdate(String file_name) {\n"
@@ -220,6 +231,9 @@ def main():
     patch_file(os.path.join(sketch, "SDInterface.cpp"), [
         (SD_BEGIN_OLD, SD_BEGIN_NEW, False),
         (SD_UPDATE_OLD, SD_UPDATE_NEW, False),
+    ])
+    patch_file(os.path.join(sketch, "settings.cpp"), [
+        (SPIFFS_OLD, SPIFFS_NEW, False),
     ])
     for name in ("exit_logic.h", "launcher_exit.h", "screen_layout.h", "joystick_logic.h"):
         shutil.copy(os.path.join(include, name), os.path.join(sketch, name))

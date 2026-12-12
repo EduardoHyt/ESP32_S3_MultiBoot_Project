@@ -1,4 +1,4 @@
-"""Aplica o "sair" e os ajustes da tela do Cyber-Deck, desliga o OTA e pula o SD no boot no Ghost ESP v2.2.2.
+"""Aplica o "sair" e os ajustes da tela do Cyber-Deck, desliga o OTA e pula o SD no boot no Ghost ESP (v2.2.3-pre4; as ancoras sao as mesmas da v2.2.2).
 
 Uso: python patch_ghost.py <pasta_do_ghost> <include_do_projeto>
 
@@ -133,6 +133,31 @@ EDITS = [
     ("components/lvgl_esp32_drivers/lvgl_spi_conf.h", SPIMODE_OLD, SPIMODE_NEW),
 ]
 
+# Telas que so tratam o botao de sair (INPUT_TYPE_EXIT_BUTTON) em placas com encoder:
+# no Cyber-Deck o RST do joystick manda esse evento, entao ele precisa valer tambem com
+# CONFIG_USE_JOYSTICK (senao o voltar chega e e ignorado: opcoes, menu, teclado, NFC...).
+# So troca a condicao quando a linha seguinte e o tratamento do evento de sair.
+VIEWS_DIR = "main/managers/views"
+VIEW_GUARD_OLD = "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)"
+VIEW_GUARD_NEW = (
+    "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_USE_JOYSTICK)"
+    " /* Cyber-Deck: RST = voltar */"
+)
+VIEW_REQUIRED = "options_screen.c"  # o menu de Wi-Fi/opcoes, conferido no aparelho
+
+
+def _patch_view(text):
+    """(texto, quantas condicoes trocadas) com o joystick incluido no botao de sair."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+    n = 0
+    for i in range(len(lines) - 1):
+        if lines[i].strip() == VIEW_GUARD_OLD and "INPUT_TYPE_EXIT_BUTTON" in lines[i + 1]:
+            lines[i] = lines[i].replace(VIEW_GUARD_OLD, VIEW_GUARD_NEW)
+            n += 1
+    return nl.join(lines), n
+
+
 BRIDGE = ["cyberdeck_exit.h", "cyberdeck_exit.cpp"]
 HEADERS = ["exit_logic.h", "launcher_exit.h", "screen_layout.h", "joystick_logic.h"]
 
@@ -169,6 +194,19 @@ def patch(src_dir, include_dir):
             first = old.strip().splitlines()[0]
             raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {first!r}")
         texts[rel] = result
+    views = os.path.join(src_dir, VIEWS_DIR)
+    if not os.path.isfile(os.path.join(views, VIEW_REQUIRED)):
+        raise SystemExit(f"patch_ghost: arquivo nao encontrado: {VIEWS_DIR}/{VIEW_REQUIRED}")
+    for name in sorted(os.listdir(views)):
+        if not name.endswith(".c"):
+            continue
+        rel = f"{VIEWS_DIR}/{name}"
+        text = texts.get(rel) or _read(os.path.join(src_dir, rel))
+        new, n = _patch_view(text)
+        if name == VIEW_REQUIRED and n == 0 and VIEW_GUARD_NEW not in text:
+            raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {VIEW_GUARD_OLD!r}")
+        if n:
+            texts[rel] = new
     for name in HEADERS:
         if not os.path.isfile(os.path.join(include_dir, name)):
             raise SystemExit(f"patch_ghost: {name} nao encontrado em {include_dir}")
@@ -187,7 +225,7 @@ def patch(src_dir, include_dir):
         if _read(path) != text:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-    print("patch_ghost: ok (sair, OTA desligado, cores BGR, SD fora do boot)")
+    print("patch_ghost: ok (sair, voltar pelo RST, OTA desligado, cores BGR, SD fora do boot)")
 
 
 if __name__ == "__main__":

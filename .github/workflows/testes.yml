@@ -1,0 +1,28 @@
+name: Testes
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio -r tools/mapa/requirements.txt
+      - name: Testes da logica
+        run: pio test -e native
+      - name: Testes do Python
+        working-directory: tools
+        run: python -m unittest discover -p "test_*.py"
+      - name: Compilar o launcher
+        run: pio run -e esp32-s3-devkitc-1

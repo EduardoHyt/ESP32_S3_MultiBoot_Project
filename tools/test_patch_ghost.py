@@ -17,6 +17,16 @@ INCLUDE = os.path.join(PROJ, "include")
 
 # Trechos literais do Ghost v2.2.2 (commit 98d92efb), so o necessario para as ancoras.
 FAKE = {
+    "main/managers/views/options_screen.c": (
+        "    } else if (event->type == INPUT_TYPE_JOYSTICK) {\n"
+        "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n"
+        "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON) {\n"
+        "        back_event_cb(NULL);\n"
+        "#endif\n"
+        "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n"
+        "    encoder_only();\n"
+        "#endif\n"
+    ),
     "main/CMakeLists.txt": (
         'file(GLOB_RECURSE app_sources \n    "${CMAKE_SOURCE_DIR}/main/*.c"\n)\n'
         'list(FILTER app_sources EXCLUDE REGEX "managers/nfc/flipper_parsers/.*\\\\.c")\n'
@@ -164,6 +174,23 @@ class PatchGhostTest(unittest.TestCase):
         self.assertIn("INPUT_TYPE_EXIT_BUTTON", body)
         self.assertIn("set_backlight_brightness(100);", body)  # tela apagada: so acende
 
+    def test_views_exit_button_with_joystick(self):
+        """O voltar do RST (INPUT_TYPE_EXIT_BUTTON) vale nas telas com joystick, so nos blocos do botao."""
+        patch_ghost.patch(self.root, INCLUDE)
+        src = read(self.root, "main/managers/views/options_screen.c")
+        self.assertIn("|| defined(CONFIG_USE_JOYSTICK) /* Cyber-Deck: RST = voltar */\n"
+                      "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON)", src)
+        # o bloco que so e do encoder continua igual
+        self.assertIn("#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n    encoder_only();", src)
+
+    def test_views_missing_anchor_fails(self):
+        path = os.path.join(self.root, "main", "managers", "views", "options_screen.c")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("// sem o botao de sair\n")
+        with self.assertRaises(SystemExit) as ctx:
+            patch_ghost.patch(self.root, INCLUDE)
+        self.assertIn("options_screen.c", str(ctx.exception))
+
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
         first = snapshot(self.root)
@@ -219,9 +246,9 @@ class BridgeSourceTest(unittest.TestCase):
         self.assertIn("exit_hold_update", body)
 
     def test_button_task_reports_back(self):
-        # mesma logica do launcher/Bruce: toque rapido = voltar, segurado = launcher
+        # toque rapido = voltar (decidido ao soltar, rst_tap_update), segurado = launcher
         body = self._body("static void cyberdeck_exit_button_task")
-        self.assertIn("joy_update(js, pressed ? JOY_BACK : 0,", body)
+        self.assertIn("rst_tap_update(tap, pressed,", body)
         self.assertIn("s_back_requested = true", body)
 
     def test_button_task_reboots_with_enough_stack(self):

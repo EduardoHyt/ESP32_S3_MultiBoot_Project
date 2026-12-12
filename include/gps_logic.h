@@ -24,13 +24,16 @@ inline const char* gps_state_label(GpsState s) {
     }
 }
 
-// Linha de status da tela Geo. Em SEM DADOS os valores guardados estao velhos: mostra "--".
+// Hora de Brasilia (UTC-3). So para mostrar: os arquivos ficam em UTC.
+inline uint8_t hour_br(uint8_t utc) { return (uint8_t)((utc + 21) % 24); }
+
+// Linha de status da tela Geo (h em UTC, mostrada em Brasilia). Em SEM DADOS os valores guardados estao velhos: mostra "--".
 inline void gps_status_line(char* out, size_t n, GpsState st, bool satsValid, uint32_t sats,
                             bool timeValid, uint8_t h, uint8_t m, uint8_t s) {
     bool live = st != GpsState::NoData;
     char satsTxt[12] = "--";
     if (live && satsValid) snprintf(satsTxt, sizeof(satsTxt), "%lu", (unsigned long)sats);
     char timeTxt[12] = "--:--:--";
-    if (live && timeValid) snprintf(timeTxt, sizeof(timeTxt), "%02u:%02u:%02u", h, m, s);
-    snprintf(out, n, "GPS: %s   SATS: %s   %s UTC", gps_state_label(st), satsTxt, timeTxt);
+    if (live && timeValid) snprintf(timeTxt, sizeof(timeTxt), "%02u:%02u:%02u", hour_br(h), m, s);
+    snprintf(out, n, "GPS: %s   SATS: %s   %s BRT", gps_state_label(st), satsTxt, timeTxt);
 }

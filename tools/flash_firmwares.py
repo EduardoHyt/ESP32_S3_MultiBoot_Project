@@ -1,19 +1,24 @@
-"""Grava os firmwares (Bruce, Ghost ESP, Marauder) nas particoes do multi-boot.
+"""Grava os apps (launcher, Bruce, Ghost ESP, Marauder) nas particoes do multi-boot.
 
-O launcher continua sendo gravado pelo PlatformIO (`pio run -t upload`), que tambem grava
-bootloader, tabela de particoes e otadata. Este script so grava os apps nas particoes
-app1/app2/app3, com os enderecos lidos do partitions.csv do projeto.
+Os enderecos vem do partitions.csv. Se a tabela de particoes mudar, grave antes o launcher pelo
+PlatformIO (`pio run -t upload`), que tambem grava bootloader, tabela e otadata.
 
 Uso:
     python tools/flash_firmwares.py --port COM5 --bruce bruce.bin --marauder marauder.bin
     python tools/flash_firmwares.py --port COM5 --ghost ghost.bin --dry-run
+    python tools/flash_firmwares.py --port COM5 --voltar bruce     (grava a versao anterior)
+    python tools/flash_firmwares.py --port COM5 --manual --bruce bruce.bin   (botoes BOOT e RST)
+
+Cada arquivo gravado com sucesso fica em firmwares/bin/gravados (as 3 ultimas versoes).
 
 Aceita imagem "merged" (bootloader+particoes+app num arquivo so): extrai o app sozinho.
 Recusa arquivo que nao e imagem ESP, que e de outro chip, ou maior que a particao.
 """
 import argparse
+import datetime
 import glob
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -22,7 +27,15 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESP32S3_CHIP_ID = 9
 APP_DESC_MAGIC = 0xABCD5432  # esp_app_desc_t.magic_word
-SLOTS = [("bruce", "app1"), ("ghost", "app2"), ("marauder", "app3")]
+GRAVADOS = os.path.join(ROOT, "firmwares", "bin", "gravados")
+MANTER = 3  # versoes guardadas de cada firmware
+PASSO_A_PASSO = """
+A placa precisa entrar em modo de gravacao:
+  1. Segure o botao BOOT.
+  2. Aperte e solte o botao RST.
+  3. Solte o BOOT.
+"""
+SLOTS = [("launcher", "app0"), ("bruce", "app1"), ("ghost", "app2"), ("marauder", "app3")]
 CHIP_NAMES = {0: "ESP32", 2: "ESP32-S2", 5: "ESP32-C3", 9: "ESP32-S3", 12: "ESP32-C2", 13: "ESP32-C6"}
 
 
@@ -96,12 +109,67 @@ def check_image(data, part_size):
 
 
 def build_write_args(parts, files):
-    """files = {'bruce': caminho, ...} -> ['0x190000', caminho, ...] na ordem app1, app2, app3."""
+    """files = {'bruce': caminho, ...} -> ['0x190000', caminho, ...] na ordem das particoes."""
     args = []
     for name, label in SLOTS:
         if name in files:
             args += ["0x%X" % parts[label][0], files[name]]
     return args
+
+
+def copias(pasta, nome):
+    """Copias guardadas do firmware, da mais antiga para a mais nova."""
+    if not os.path.isdir(pasta):
+        return []
+    padrao = re.compile(re.escape(nome) + r"-\d{8}-\d{6}\.bin")
+    return [os.path.join(pasta, f) for f in sorted(os.listdir(pasta)) if padrao.fullmatch(f)]
+
+
+def guardar(pasta, nome, dados, quando):
+    """Guarda uma copia e apaga as que passam de MANTER. Falso = igual a ultima."""
+    atuais = copias(pasta, nome)
+    if atuais:
+        with open(atuais[-1], "rb") as f:
+            if f.read() == dados:
+                return False
+    os.makedirs(pasta, exist_ok=True)
+    with open(os.path.join(pasta, "%s-%s.bin" % (nome, quando.strftime("%Y%m%d-%H%M%S"))), "wb") as f:
+        f.write(dados)
+    for velha in copias(pasta, nome)[:-MANTER]:
+        os.remove(velha)
+    return True
+
+
+def anterior(pasta, nome):
+    """Penultima copia, ou None."""
+    atuais = copias(pasta, nome)
+    return atuais[-2] if len(atuais) > 1 else None
+
+
+def gravar(cmd, manual, perguntar, rodar=subprocess.call):
+    """Roda o esptool. Falhou: explica o modo manual e, num terminal, tenta mais uma vez.
+
+    perguntar: espera o usuario (Enter); None = sem terminal, nao espera."""
+    i = cmd.index("write_flash")
+    cmd_manual = cmd[:i] + ["--before", "no_reset"] + cmd[i:]
+    if manual:
+        print(PASSO_A_PASSO)
+        if perguntar:
+            perguntar()
+        return rodar(cmd_manual)
+    rc = rodar(cmd)
+    if rc == 0:
+        return 0
+    print("\nA gravacao falhou. Confira se a porta esta certa e se nenhum outro programa a usa.")
+    print(PASSO_A_PASSO)
+    if not perguntar:
+        return rc
+    perguntar()
+    return rodar(cmd_manual)
+
+
+def esperar_enter():
+    input("Depois aperte Enter aqui... ")
 
 
 def find_esptool():
@@ -123,6 +191,8 @@ def main(argv=None):
     ap.add_argument("--baud", default="921600")
     for name, label in SLOTS:
         ap.add_argument("--" + name, help=".bin para a particao %s" % label)
+    ap.add_argument("--voltar", choices=[n for n, _ in SLOTS], help="grava a versao anterior deste firmware")
+    ap.add_argument("--manual", action="store_true", help="a placa nao entra sozinha em gravacao (BOOT + RST)")
     ap.add_argument("--partitions", default=os.path.join(ROOT, "partitions.csv"))
     ap.add_argument("--dry-run", action="store_true", help="so confere e mostra o comando")
     a = ap.parse_args(argv)
@@ -131,11 +201,18 @@ def main(argv=None):
         parts = parse_partitions(f.read())
 
     chosen = {name: getattr(a, name) for name, _ in SLOTS if getattr(a, name)}
+    if a.voltar:
+        if a.voltar in chosen:
+            ap.error("use --voltar %s ou --%s, nao os dois" % (a.voltar, a.voltar))
+        velha = anterior(GRAVADOS, a.voltar)
+        if not velha:
+            raise SystemExit("nao ha versao anterior guardada de %s" % a.voltar)
+        chosen[a.voltar] = velha
     if not chosen:
-        ap.error("informe pelo menos um de --bruce, --ghost, --marauder")
+        ap.error("informe pelo menos um de --launcher, --bruce, --ghost, --marauder, --voltar")
 
     with tempfile.TemporaryDirectory(prefix="multiboot_") as tmpdir:  # apagado ao sair
-        files = {}
+        files, apps = {}, {}
         for name, label in SLOTS:
             if name not in chosen:
                 continue
@@ -152,6 +229,7 @@ def main(argv=None):
             with open(out, "wb") as f:
                 f.write(app)
             files[name] = out
+            apps[name] = app
 
         cmd = find_esptool() if not a.dry_run else ["esptool"]
         cmd += ["--chip", "esp32s3", "--port", a.port, "--baud", a.baud, "write_flash"]
@@ -159,7 +237,15 @@ def main(argv=None):
         print(" ".join(cmd))
         if a.dry_run:
             return 0
-        return subprocess.call(cmd)
+        rc = gravar(cmd, a.manual, esperar_enter if sys.stdin and sys.stdin.isatty() else None)
+        if rc == 0:
+            agora = datetime.datetime.now()
+            for name, app in apps.items():
+                try:
+                    guardar(GRAVADOS, name, app, agora)
+                except OSError as e:
+                    print("aviso: gravou, mas nao guardou a copia de %s: %s" % (name, e))
+        return rc
 
 
 if __name__ == "__main__":

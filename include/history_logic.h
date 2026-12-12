@@ -168,6 +168,19 @@ inline bool history_point(const HistCols& cols, const char* line, double* lat, d
     return true;
 }
 
+// Data (FirstSeen) de uma linha WiGLE, "AAAA-MM-DD HH:MM:SS": compara com strcmp. Falso se nao
+// parece data ou se o ano e de relogio nao acertado (antes de 2000).
+inline bool wigle_date(const HistCols& cols, const char* line, char out[20]) {
+    int ex = history_extra(cols, line);
+    if (ex < 0 || !csv_field(line, history_col(3, ex), out, 20)) return false;
+    const char* pat = "20dd-dd-dd dd:dd:dd";
+    for (int i = 0; i < 19; i++) {
+        bool digit = out[i] >= '0' && out[i] <= '9';
+        if (pat[i] == 'd' ? !digit : out[i] != pat[i]) return false;
+    }
+    return true;
+}
+
 struct GeoBox {
     double minLat = 0, maxLat = 0, minLon = 0, maxLon = 0;
     bool any = false;
@@ -219,4 +232,25 @@ inline bool history_before(const char* a, LogKind ka, const char* b, LogKind kb)
     size_t la = strlen(ba), lb = strlen(bb);
     if (la != lb) return la > lb;
     return strcmp(ba, bb) > 0;
+}
+
+// Onde gravar um arquivo novo numa lista (E tem .path e .kind) com n de max entradas: n se ha
+// vaga; senao, o indice do mais antigo do tipo com mais arquivos, contando o novo (empate: o
+// tipo do novo). -1 = o proprio novo e o mais antigo: fica de fora.
+template <typename E>
+inline int history_slot(const E* list, int n, int max, const char* path, LogKind kind) {
+    if (n < max) return n;
+    int same = 1, other = 0;
+    for (int i = 0; i < n; i++) (list[i].kind == kind ? same : other)++;
+    bool loseSame = same >= other;
+    int worst = -1;
+    const char* worstPath = loseSame ? path : nullptr;
+    for (int i = 0; i < n; i++) {
+        if ((list[i].kind == kind) != loseSame) continue;
+        if (!worstPath || history_before(worstPath, list[i].kind, list[i].path, list[i].kind)) {
+            worst = i;
+            worstPath = list[i].path;
+        }
+    }
+    return worst;
 }

@@ -75,8 +75,8 @@ CONFIG_LV_BACKLIGHT_ACTIVE_LVL=y
 CONFIG_LV_DISP_PIN_BCKL=21
 
 # --- Touch resistivo XPT2046 no SPI2 (mesmos fios da tela), CS no GPIO 2 ---
-# Sem fio no T_IRQ: o toque e detectado so pela pressao. O pino de IRQ fica no 17
-# (PIN_TOUCH_IRQ, reservado e livre); com DETECT_PRESSURE o driver nem o configura.
+# Sem fio no T_IRQ: o toque e detectado so pela pressao. O pino de IRQ fica no 1
+# (livre; o 17 e do GPS); com DETECT_PRESSURE o driver nem o configura.
 # Calibracao: a do launcher (XPT_CAL_* em include/xpt2046.h) em unidades do Ghost,
 # que le 11 bits (metade do valor do launcher). O Ghost le X com o comando 0x90, que
 # e o Y do TFT_eSPI: deitado nao haveria troca de eixos; em pe troca e inverte o X, como
@@ -93,7 +93,7 @@ CONFIG_LV_TOUCH_SPI_MISO=13
 CONFIG_LV_TOUCH_SPI_MOSI=11
 CONFIG_LV_TOUCH_SPI_CLK=12
 CONFIG_LV_TOUCH_SPI_CS=2
-CONFIG_LV_TOUCH_PIN_IRQ=17
+CONFIG_LV_TOUCH_PIN_IRQ=1
 CONFIG_LV_TOUCH_X_MIN=103
 CONFIG_LV_TOUCH_X_MAX=1890
 CONFIG_LV_TOUCH_Y_MIN=71
@@ -124,7 +124,7 @@ CONFIG_SD_SPI_MOSI_PIN=11
 
 # --- GPS NEO-M8N (o Ghost so usa o RX) ---
 CONFIG_HAS_GPS=y
-CONFIG_GPS_UART_RX_PIN=44
+CONFIG_GPS_UART_RX_PIN=17
 CONFIG_GPS_UART_BAUD_RATE=9600
 
 # --- CC1101 (Sub-GHz) no SPI2 ---

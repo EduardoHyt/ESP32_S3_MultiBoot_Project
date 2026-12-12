@@ -4,7 +4,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
-- `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e SPIFFS. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
+- `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e, no fim, `nvs` (configurações), `spiffs` (Bruce) e `marauder` (Marauder). Vindo de uma tabela anterior a 2026-12-10, apague a área final uma vez: `esptool --chip esp32s3 erase-region 0xF10000 0xF0000`. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
 - `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532), touch XPT2046 no SPI, UART (GPS NEO-M8N) e IR.
 - `include/xpt2046.h` + `include/touch_logic.h`: Driver do touch resistivo XPT2046 (pela TFT_eSPI) e a lógica de calibração.
 - `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).
@@ -20,7 +20,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 - `tools/mapa/`: Gerador do mapa offline da Grande SP (ver "Mapa offline").
 - `firmwares/`: Configuração e patches do Bruce, do Ghost e do Marauder para a placa.
 - `tools/flash_firmwares.py`: Grava Bruce/Ghost/Marauder nas partições certas.
-- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.2 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
+- `tools/build_bruce.sh`, `tools/build_marauder.sh`, `tools/build_ghost.sh`: Compilam cada firmware para a placa (o Ghost v2.2.3-pre4 precisa do ESP-IDF v6.1; ver `CLAUDE.md`). Configuração e patch do Ghost em `firmwares/ghost/`.
 - `test/`: Testes de lógica que rodam no PC (`pio test -e native`).
 - `src/main.cpp`: Código-fonte principal do Bootloader/Launcher Matrix e do módulo Geo Exploit / RuView.
 - `include/ruview_logic.h`: Lógica pura do RuView (redes mais fortes, distância, barra).
@@ -29,7 +29,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 - `simulator/index.html`: Simulador visual da tela 320x240 para testar direto no VS Code (Live Server) ou navegador.
 
 ## Como usar no VS Code
-1. Extraia o ZIP e abra a pasta `ESP32_S3_MultiBoot_Project` no **VS Code** (`Arquivo > Abrir Pasta...`).
+1. Abra a pasta `ESP32_S3_MultiBoot_Project` no **VS Code** (`Arquivo > Abrir Pasta...`).
 2. Certifique-se de ter a extensão **PlatformIO IDE** instalada.
 3. Coloque suas 4 imagens na pasta `assets/icons/` e rode:
    ```bash
@@ -44,7 +44,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 
 ## Tela ST7789 e touch resistivo XPT2046
 - A tela é o módulo vermelho 2,8" "TPM408-2.8": controlador **ST7789** (`ST7789_DRIVER`, cores BGR, sem inversão) e touch **resistivo XPT2046** no mesmo SPI da tela.
-- Ligação do touch: `T_CLK` → GPIO 12, `T_DIN` → GPIO 11, `T_DO` → GPIO 13 (os três junto com a tela), `T_CS` → GPIO 2 (`TOUCH_CS`), `T_IRQ` sem ligação (GPIO 17 reservado).
+- Ligação do touch: `T_CLK` → GPIO 12, `T_DIN` → GPIO 11, `T_DO` → GPIO 13 (os três junto com a tela), `T_CS` → GPIO 2 (`TOUCH_CS`), `T_IRQ` sem ligação.
 - Tela, touch e SD usam um único objeto SPI (`spiBus()`, o da TFT_eSPI). Não use o `SPI` global.
 - Calibração (2026-12-09): X 142–3805, Y 206–3781, eixos trocados, sem inversão (`XPT_CAL_*` em `include/xpt2046.h`). Para refazer, grave com `-DTOUCH_DEBUG`: a tela pede um toque em cada canto e mostra os valores novos.
 
@@ -56,7 +56,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 - Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
 
 ## GPS básico (NEO-M8N)
-- Fica na UART1 (RX 44, TX 43), a 9600 baud, e é lido continuamente pelo `TinyGPSPlus` em todas as telas.
+- Só o TX do módulo é ligado, no GPIO 17 (UART1, 9600 baud), e é lido continuamente pelo `TinyGPSPlus` em todas as telas.
 - No POST aparece `[OK] GPS NMEA` se chegou uma sentença válida em até 1,5 s e `[FAIL] GPS NO DATA` se não chegou (verifique fiação e alimentação). O fix de satélite não é exigido no POST.
 - A tela Geo mostra estado, satélites, hora UTC e lat/lon, atualizados a cada ~1 s. Para conseguir fix, teste perto de uma janela ou ao ar livre.
 
@@ -86,6 +86,12 @@ pio run -e esp32-s3-devkitc-1 -t upload      # launcher (ota_0) + bootloader + t
 python tools/flash_firmwares.py --port COM5 --bruce bruce.bin --ghost ghost.bin --marauder marauder.bin
 python tools/flash_firmwares.py --port COM5 --marauder marauder.bin --dry-run   # só confere
 ```
+No Windows, use o Python do PlatformIO: `PYTHONUTF8=1 ~/.platformio/penv/Scripts/python.exe` no lugar de `python`.
+
+- `--launcher firmware.bin` grava só o launcher, sem a tabela.
+- `--voltar bruce` grava a versão anterior (o script guarda as 3 últimas em `firmwares/bin/gravados`).
+- `--manual` é para quando a placa não responde: segure BOOT, aperte RST, solte BOOT.
+
 O script lê os endereços do `partitions.csv` (`app1` Bruce, `app2` Ghost, `app3` Marauder), recusa imagem de outro chip ou maior que a partição e aceita imagem "merged" (extrai só o app). Atenção: cada firmware precisa ter sido compilado para ESP32-S3 com a pinagem deste projeto.
 
 ## Mapa offline (Grande SP)
@@ -108,6 +114,6 @@ Dados do mapa © OpenStreetMap (licença ODbL), via Protomaps.
 ## Testes
 ```bash
 pio test -e native     # lógica de touch, sair, GPS, gravação, histórico e rádios (precisa de gcc no PC)
-python -m unittest discover -s tools -p "test_*.py"   # script de gravação
+cd tools && python -m unittest discover -p "test_*.py"   # ferramentas (o do mapa precisa do .venv dele)
 pio run -e esp32-s3-devkitc-1
 ```

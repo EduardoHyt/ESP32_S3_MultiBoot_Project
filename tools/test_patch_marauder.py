@@ -42,6 +42,7 @@ FAKE = {
     ),
     "esp32_marauder.ino": pm.INO_INCLUDE_OLD + "\n" + pm.INO_LOOP_OLD + "\n}\n",
     "SDInterface.cpp": SD_FAKE,
+    "settings.cpp": "bool Settings::begin() {\n" + pm.SPIFFS_OLD + "    return false;\n  }\n}\n",
     "WiFiScan.cpp": (
         "#include \"WiFiScan.h\"\n\n"
         "void WiFiScan::executeBLESpam(EBLEPayloadType type) {\n  #ifdef HAS_BT\n"
@@ -154,6 +155,20 @@ class TestPatchMarauder(unittest.TestCase):
         self.assertIn("cdMac[5] |= 0xC0;", bloco)  # aleatorio estatico
         self.assertNotIn("NimBLEDevice::deinit", bloco)  # sem deinit por pacote no caminho do Cyber-Deck
         self.assertIn("this->GetUniversalAdvertisementData(type)", bloco)
+
+    def test_spiffs_na_particao_propria(self):
+        self.run_patch()
+        s = self.read("settings.cpp")
+        novo = s.index('SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED, "/spiffs", 10, "marauder")')
+        self.assertLess(novo, s.index("#else"))
+        self.assertLess(s.index("#else"), s.index("if (!SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED)) {"))
+
+    def test_reinicio_volta_ao_launcher(self):
+        self.run_patch()
+        linha = 'extern "C" bool verifyRollbackLater() { return true; }'
+        self.assertEqual(self.read("esp32_marauder.ino").count(linha), 1)
+        with io.open(os.path.join(PROJ, "firmwares", "marauder", "cyberdeck_exit.h"), encoding="utf-8") as f:
+            self.assertNotIn("verifyRollbackLater", f.read())
 
     def test_idempotente(self):
         self.run_patch()

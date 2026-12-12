@@ -124,8 +124,8 @@ a { color: var(--accent); }
   <strong>Antes de ligar qualquer coisa</strong>
   <ul>
     <li>Os pinos do ESP32-S3 são de <b>3,3 V</b> e não aceitam 5 V. Nenhum sinal de módulo pode chegar a 5 V.</li>
-    <li><b>CC1101 e NRF24 só em 3,3 V.</b> Em 5 V eles queimam.</li>
-    <li>Ligue o power bank na porta <b>USB</b> da placa (a nativa), não na porta <b>UART/COM</b>. A porta UART usa os pinos 43/44, que aqui são do GPS.</li>
+    <li><b>CC1101, NRF24 e PN532 só em 3,3 V.</b> Nunca no 5Vin.</li>
+    <li>O power bank pode ir em qualquer das duas portas USB da placa, mas em <b>uma só por vez</b>. Nunca ligue outra fonte no 5Vin com a USB conectada.</li>
     <li>Todos os GND juntos. Desligue a alimentação toda vez que for ligar um módulo novo.</li>
     <li>Não transmita com CC1101 ou NRF24 sem a antena rosqueada.</li>
   </ul>
@@ -137,7 +137,7 @@ a { color: var(--accent); }
   <div class="legend">
     <span class="k-v33"><i></i>3,3 V</span><span class="k-v5"><i></i>5 V</span><span class="k-gnd"><i></i>GND</span>
     <span class="k-spi"><i></i>SPI compartilhado</span><span class="k-cs"><i></i>seleção de chip / controle</span>
-    <span class="k-i2c"><i></i>I2C + touch</span><span class="k-gps"><i></i>GPS</span><span class="k-ir"><i></i>IR</span><span class="k-free"><i></i>livre</span>
+    <span class="k-i2c"><i></i>I2C (PN532)</span><span class="k-gps"><i></i>GPS</span><span class="k-ir"><i></i>IR</span><span class="k-free"><i></i>livre</span>
   </div>
   <div class="board-wrap">
     <div class="board" id="board">
@@ -148,17 +148,36 @@ a { color: var(--accent); }
   </div>
 </section>
 
+<section aria-labelledby="h-power">
+  <h2 id="h-power">Energia: faça antes dos módulos</h2>
+  <p>A sua placa vem com a ilha <b>IN-OUT</b> aberta: o 5Vin não recebe a energia da USB. Com a ilha fechada (jumper), o 5Vin passa a fornecer 5 V.</p>
+  <pre class="mono" style="overflow-x:auto;margin:0">USB → placa (jumper IN-OUT fechado) → pino 5Vin
+      ├── tela (J1 aberto)
+      ├── GPS
+      └── regulador 3,3 V (1 A ou mais) → CC1101, NRF24, PN532
+Pino 3V3 da placa → SD e IR
+Todos os GND juntos</pre>
+  <ol class="steps">
+    <li><div class="body"><b>Feche o jumper IN-OUT com solda.</b> Placa desligada, USB fora e nada ligado no 5Vin.</div></li>
+    <li><div class="body"><b>Meça entre 5Vin e GND.</b> Só a USB ligada.<span class="expect">4,5 a 5,2 V</span><span class="note">Fora dessa faixa: desligue e não ligue nenhum módulo.</span></div></li>
+    <li><div class="body"><b>Passe a tela para o 5Vin.</b> Desligue antes, confirme que o J1 da tela está aberto e tire o fio dela do 3V3.<span class="expect">O menu aparece e o touch responde</span></div></li>
+    <li><div class="body"><b>Ligue o regulador sem módulos e meça a saída.</b> Entrada no 5Vin, GND comum.<span class="expect">3,2 a 3,4 V</span></div></li>
+    <li><div class="body"><b>Agora os módulos.</b> Um por vez, na ordem de montagem mais abaixo.</div></li>
+  </ol>
+  <p class="note">Não una a saída do regulador ao pino 3V3 da placa: são duas fontes separadas, só o GND é comum. O capacitor já soldado na placa continua lá.</p>
+</section>
+
 <section aria-labelledby="h-mod">
   <h2 id="h-mod">Módulo por módulo</h2>
   <div class="modules">
 
     <article class="mod">
-      <h3>Tela ILI9341 2,8" + touch FT6336</h3>
-      <span class="sub">SPI para a imagem, I2C para o toque. O slot de SD da própria tela não é usado.</span>
+      <h3>Tela ST7789 2,8" + touch XPT2046</h3>
+      <span class="sub">Imagem e toque no mesmo SPI. Os fios do touch dividem os pinos com os da tela.</span>
       <table>
         <thead><tr><th>Pino da tela</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v5 mono">5V</span> se o anúncio diz "3,3–5 V" (tem regulador); senão <span class="k-v33 mono">3V3</span></td></tr>
+          <tr><td>VCC</td><td><span class="k-v5 mono">5Vin</span>, só depois do jumper e da medição (até lá, <span class="k-v33 mono">3V3</span>)</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
           <tr><td>CS</td><td><span class="gpio k-cs">GPIO 10</span> + 10 kΩ para 3V3</td></tr>
           <tr><td>RESET</td><td><span class="gpio k-cs">GPIO 14</span></td></tr>
@@ -167,10 +186,11 @@ a { color: var(--accent); }
           <tr><td>SCK</td><td><span class="gpio k-spi">GPIO 12</span></td></tr>
           <tr><td>SDO (MISO)</td><td><span class="gpio k-spi">GPIO 13</span></td></tr>
           <tr><td>LED</td><td><span class="gpio k-cs">GPIO 21</span> (luz de fundo)</td></tr>
-          <tr><td>CTP_SCL</td><td><span class="gpio k-i2c">GPIO 18</span></td></tr>
-          <tr><td>CTP_SDA</td><td><span class="gpio k-i2c">GPIO 8</span></td></tr>
-          <tr><td>CTP_RST</td><td><span class="gpio k-i2c">GPIO 2</span></td></tr>
-          <tr><td>CTP_INT</td><td><span class="gpio k-i2c">GPIO 17</span></td></tr>
+          <tr><td>T_CLK</td><td><span class="gpio k-spi">GPIO 12</span> (junto com SCK)</td></tr>
+          <tr><td>T_DIN</td><td><span class="gpio k-spi">GPIO 11</span> (junto com MOSI)</td></tr>
+          <tr><td>T_DO</td><td><span class="gpio k-spi">GPIO 13</span> (junto com MISO)</td></tr>
+          <tr><td>T_CS</td><td><span class="gpio k-cs">GPIO 2</span></td></tr>
+          <tr><td>T_IRQ</td><td>não ligar</td></tr>
         </tbody>
       </table>
     </article>
@@ -181,7 +201,7 @@ a { color: var(--accent); }
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v5 mono">5V</span> se o módulo tem regulador (chip de 3 pernas, AMS1117); <span class="k-v33 mono">3V3</span> se não tem</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> da placa, se o módulo aceita 3,3 V; módulo com regulador (AMS1117) pode precisar do <span class="k-v5 mono">5Vin</span>. Confira o seu antes</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
           <tr><td>CS</td><td><span class="gpio k-cs">GPIO 5</span> + 10 kΩ para 3V3</td></tr>
           <tr><td>MOSI</td><td><span class="gpio k-spi">GPIO 11</span></td></tr>
@@ -198,7 +218,7 @@ a { color: var(--accent); }
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> somente + capacitor 100 µF</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">saída 3,3 V do regulador</span> + capacitor 100 µF</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
           <tr><td>CSN</td><td><span class="gpio k-cs">GPIO 6</span> + 10 kΩ para 3V3</td></tr>
           <tr><td>SI (MOSI)</td><td><span class="gpio k-spi">GPIO 11</span></td></tr>
@@ -216,7 +236,7 @@ a { color: var(--accent); }
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> somente + capacitor 100 µF</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">saída 3,3 V do regulador</span> + capacitor 100 µF</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
           <tr><td>CSN</td><td><span class="gpio k-cs">GPIO 7</span> + 10 kΩ para 3V3</td></tr>
           <tr><td>CE</td><td><span class="gpio k-cs">GPIO 15</span></td></tr>
@@ -226,37 +246,38 @@ a { color: var(--accent); }
           <tr><td>IRQ</td><td>não ligar</td></tr>
         </tbody>
       </table>
-      <p class="note">Se ele falhar de forma intermitente, a causa quase sempre é alimentação. Um adaptador de NRF24 com regulador próprio, ligado no 5V, resolve.</p>
+      <p class="note">Se ele falhar de forma intermitente, a causa quase sempre é alimentação: confira o capacitor e meça a saída do regulador.</p>
     </article>
 
     <article class="mod">
       <h3>PN532 NFC (modo I2C)</h3>
-      <span class="sub">Divide o I2C com o touch (PN532 no endereço 0x24, touch no 0x38).</span>
+      <span class="sub">Sozinho no I2C (endereço 0x24).</span>
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
           <tr><td>Chaves DIP</td><td>modo <b>I2C</b>: chave 1 ON, chave 2 OFF. Confira a tabela impressa na placa</td></tr>
-          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span>. Em 5V, os resistores do I2C levariam 5V ao ESP32</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">saída 3,3 V do regulador</span>. Em 5V, os resistores do I2C levariam 5V ao ESP32</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
-          <tr><td>SDA</td><td><span class="gpio k-i2c">GPIO 8</span> (junto com CTP_SDA)</td></tr>
-          <tr><td>SCL</td><td><span class="gpio k-i2c">GPIO 18</span> (junto com CTP_SCL)</td></tr>
+          <tr><td>SDA</td><td><span class="gpio k-i2c">GPIO 8</span></td></tr>
+          <tr><td>SCL</td><td><span class="gpio k-i2c">GPIO 18</span></td></tr>
         </tbody>
       </table>
     </article>
 
     <article class="mod">
       <h3>GPS NEO-M8N</h3>
-      <span class="sub">UART1 a 9600 baud. TX e RX são cruzados.</span>
+      <span class="sub">UART a 9600 baud. Só um fio de dados: o TX do GPS.</span>
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v5 mono">5V</span> (o módulo aceita 3,3–5 V e tem regulador)</td></tr>
+          <tr><td>VCC</td><td><span class="k-v5 mono">5Vin</span>, se o módulo tem regulador (o comum, "3,3–5 V"); senão, saída 3,3 V do regulador</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
-          <tr><td>TX</td><td><span class="gpio k-gps">GPIO 44</span> (RX da placa)</td></tr>
-          <tr><td>RX</td><td><span class="gpio k-gps">GPIO 43</span> (TX da placa)</td></tr>
+          <tr><td>TX</td><td><span class="gpio k-gps">GPIO 17</span></td></tr>
+          <tr><td>RX</td><td>não ligar</td></tr>
           <tr><td>PPS</td><td>não ligar</td></tr>
         </tbody>
       </table>
+      <p class="note">Antes de ligar o TX no GPIO 17, meça o TX do GPS contra o GND com ele ligado: não pode passar de 3,3 V.</p>
       <p class="note">Antena cerâmica virada para o céu. O primeiro fix pode levar alguns minutos; faça o teste perto da janela.</p>
     </article>
 
@@ -326,11 +347,11 @@ a { color: var(--accent); }
   <p class="note">Desligue, ligue um módulo, religue e confira o diagnóstico: o aparelho liga direto no menu; toque no título <span class="mono">ESP32-S3 MULTI-BOOT</span> (canto superior esquerdo) para rodá-lo. Os <span class="mono">[FAIL]</span> dos módulos que ainda não foram ligados são normais.</p>
   <ol class="steps">
     <li><div class="body"><b>Placa + tela + touch.</b> Grave o launcher com <code>pio run -t upload</code> e abra <code>pio device monitor</code>.
-      <span class="expect">Chuva Matrix na tela · Serial: "[touch] FT6336 ok" · "[OK] TOUCH FT6336"</span>
-      <span class="note">Se os toques caírem no lugar errado, é a calibração de orientação (item 1 do checklist).</span></div></li>
+      <span class="expect">Chuva Matrix na tela · Serial: "[touch] XPT2046 ok" · POST: "[OK] TOUCH XPT2046"</span>
+      <span class="note">Se os toques caírem no lugar errado, é a calibração de orientação (<code>-DTOUCH_DEBUG</code>, no checklist).</span></div></li>
     <li><div class="body"><b>+ MicroSD</b> com o cartão FAT32 inserido.
-      <span class="expect">[OK] MICROSD 64GB FAT32</span></div></li>
-    <li><div class="body"><b>+ PN532.</b> Confira se o touch continua respondendo, já que agora o I2C é dividido.
+      <span class="expect">[OK] MICROSD 64GB</span></div></li>
+    <li><div class="body"><b>+ PN532.</b> Fica sozinho no I2C.
       <span class="expect">[OK] PN532 NFC/RFID (I2C)</span></div></li>
     <li><div class="body"><b>+ CC1101</b> com o capacitor e a antena.
       <span class="expect">[OK] CC1101 433MHZ (VER 0x14)</span></div></li>
@@ -345,12 +366,12 @@ a { color: var(--accent); }
 <section aria-labelledby="h-trouble">
   <h2 id="h-trouble">Se algo der errado</h2>
   <div class="trouble">
-    <div><b>Tela branca ou reinicia em loop</b><span>Confira CS, DC e RESET. Se reinicia no <code>tft.init()</code>, adicione <code>-DUSE_HSPI_PORT=1</code> no <code>platformio.ini</code>.</span></div>
-    <div><b>[FAIL] TOUCH FT6336</b><span>CTP_SDA/SCL trocados ou CTP_RST solto. O menu mostra o aviso em vermelho.</span></div>
+    <div><b>Tela branca ou reinicia em loop</b><span>Confira CS, DC e RESET. Se reinicia no <code>tft.init()</code>, confira se o <code>platformio.ini</code> tem <code>-DUSE_FSPI_PORT=1</code>.</span></div>
+    <div><b>[FAIL] TOUCH XPT2046</b><span>T_DO ou T_CS solto ou trocado. O menu mostra o aviso em vermelho.</span></div>
     <div><b>[FAIL] … NAO RESPONDE</b><span>Nada respondeu no SPI: CS errado, MISO solto ou falta de alimentação.</span></div>
     <div><b>[WARN] … RESPOSTA 0x..</b><span>Algo respondeu, mas não o chip esperado. Geralmente são dois CS trocados ou o MISO do SD preso.</span></div>
-    <div><b>[FAIL] GPS NO DATA</b><span>TX e RX não cruzados, ou o power bank ligado na porta UART.</span></div>
-    <div><b>Funciona e depois trava</b><span>Queda de tensão quando o NRF24 ou o CC1101 transmitem. Confira os capacitores e prefira o 5V para a tela e o GPS.</span></div>
+    <div><b>[FAIL] GPS NO DATA</b><span>O TX do GPS precisa estar no GPIO 17 e o GPS, com energia no VCC.</span></div>
+    <div><b>Funciona e depois trava</b><span>Queda de tensão quando o NRF24 ou o CC1101 transmitem. Confira os capacitores, o regulador e se a tela está no 5Vin.</span></div>
   </div>
 </section>
 
@@ -360,17 +381,17 @@ a { color: var(--accent); }
 <script>
 // Header da DevKitC-1 (J1 à esquerda, J3 à direita), de cima para baixo.
 const L = [
-  ["3V3","v33","alimentação 3,3 V dos módulos"],["3V3","v33",""],["RST","free","botão reset"],
+  ["3V3","v33","3,3 V da placa (SD e IR)"],["3V3","v33",""],["RST","free","botão reset"],
   ["GPIO 4","cs","botão sair / RST do joystick"],["GPIO 5","cs","CS do MicroSD"],["GPIO 6","cs","CSN do CC1101"],["GPIO 7","cs","CSN do NRF24"],
-  ["GPIO 15","cs","CE do NRF24"],["GPIO 16","cs","GDO0 do CC1101"],["GPIO 17","i2c","CTP_INT (touch)"],
-  ["GPIO 18","i2c","SCL: CTP_SCL + PN532"],["GPIO 8","i2c","SDA: CTP_SDA + PN532"],["GPIO 3","free","pino de boot, não usar"],
+  ["GPIO 15","cs","CE do NRF24"],["GPIO 16","cs","GDO0 do CC1101"],["GPIO 17","gps","RX ← TX do GPS"],
+  ["GPIO 18","i2c","SCL do PN532"],["GPIO 8","i2c","SDA do PN532"],["GPIO 3","free","pino de boot, não usar"],
   ["GPIO 46","free","pino de boot, não usar"],["GPIO 9","cs","DC da tela"],["GPIO 10","cs","CS da tela"],
   ["GPIO 11","spi","MOSI (tela, SD, rádios)"],["GPIO 12","spi","SCK (tela, SD, rádios)"],["GPIO 13","spi","MISO (tela, SD, rádios)"],
-  ["GPIO 14","cs","RESET da tela"],["5V","v5","5 V do USB (tela, GPS, SD com regulador)"],["GND","gnd","terra comum"]
+  ["GPIO 14","cs","RESET da tela"],["5Vin","v5","5 V, só com o jumper IN-OUT fechado"],["GND","gnd","terra comum"]
 ];
 const R = [
-  ["GND","gnd","terra comum"],["GPIO 43","gps","TX → RX do GPS"],["GPIO 44","gps","RX ← TX do GPS"],
-  ["GPIO 1","free","livre (era ADC de bateria)"],["GPIO 2","i2c","CTP_RST (touch)"],["GPIO 42","cs","joystick LFT"],["GPIO 41","cs","joystick DWN"],
+  ["GND","gnd","terra comum"],["GPIO 43","free","livre (USB COM)"],["GPIO 44","free","livre (USB COM)"],
+  ["GPIO 1","free","livre (era ADC de bateria)"],["GPIO 2","cs","T_CS (touch)"],["GPIO 42","cs","joystick LFT"],["GPIO 41","cs","joystick DWN"],
   ["GPIO 40","cs","joystick UP"],["GPIO 39","ir","receptor IR"],["GPIO 38","ir","emissor IR"],["GPIO 37","free","PSRAM, não usar"],
   ["GPIO 36","free","PSRAM, não usar"],["GPIO 35","free","PSRAM, não usar"],["GPIO 0","free","botão BOOT"],
   ["GPIO 45","free","pino de boot, não usar"],["GPIO 48","cs","joystick MID (LED RGB)"],["GPIO 47","cs","joystick RHT"],

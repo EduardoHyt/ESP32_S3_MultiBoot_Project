@@ -91,3 +91,24 @@ inline bool exit_button_update(ExitHold& h, bool pressed, uint32_t nowMs,
     h.fired = true;
     return true;
 }
+
+// Toque rapido no botao "sair" = voltar, decidido ao SOLTAR: qualquer aperto, por curto
+// que seja, conta (basta uma leitura apertada). A soltura precisa ficar RST_RELEASE_MS
+// seguidos para filtrar o repique; segurar EXIT_HOLD_MS ou mais nao e voltar (e launcher).
+constexpr uint32_t RST_RELEASE_MS = 20;
+struct RstTap { bool down = false; bool upSeen = false; uint32_t downMs = 0; uint32_t upMs = 0; };
+
+inline bool rst_tap_update(RstTap& t, bool pressed, uint32_t nowMs,
+                           uint32_t holdMs = EXIT_HOLD_MS) {
+    if (pressed) {
+        if (!t.down) { t.down = true; t.downMs = nowMs; }
+        t.upSeen = false;  // repique: a soltura recomeca
+        return false;
+    }
+    if (!t.down) return false;
+    if (!t.upSeen) { t.upSeen = true; t.upMs = nowMs; }
+    if ((uint32_t)(nowMs - t.upMs) < RST_RELEASE_MS) return false;
+    bool tap = (uint32_t)(t.upMs - t.downMs) < holdMs;
+    t = RstTap();
+    return tap;
+}

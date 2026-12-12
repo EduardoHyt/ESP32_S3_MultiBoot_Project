@@ -26,6 +26,9 @@ inline void geo_log_line(char* out, size_t n, uint8_t h, uint8_t m, uint8_t s, d
              (unsigned long)sats, hdop);
 }
 
+// Depois de um flush: o cartao tem menos bytes do que foi escrito (tirado ou cheio).
+inline bool log_write_failed(size_t written, size_t onCard) { return onCard < written; }
+
 // Distancia em metros entre dois pontos (haversine, raio medio da Terra).
 inline double geo_distance_m(double lat1, double lon1, double lat2, double lon2) {
     const double R = 6371000.0;
@@ -35,4 +38,22 @@ inline double geo_distance_m(double lat1, double lon1, double lat2, double lon2)
     double a = sin(dLat / 2) * sin(dLat / 2) +
                cos(lat1 * k) * cos(lat2 * k) * sin(dLon / 2) * sin(dLon / 2);
     return 2 * R * atan2(sqrt(a), sqrt(1 - a));
+}
+
+// Filtro do REC: recusa sinal ruim (HDOP > 5) e salto acima de 250 km/h desde o ultimo ponto
+// aceito. Depois de 5 saltos seguidos aceita: o errado pode ter sido o anterior.
+struct GeoFilter { bool has = false; double lat = 0, lon = 0; uint32_t ms = 0; uint8_t jumps = 0; };
+
+inline bool geo_accept(GeoFilter& f, bool hdopOk, double hdop, double lat, double lon, uint32_t nowMs) {
+    if (hdopOk && hdop > 5.0) return false;
+    if (f.has && f.jumps < 5) {
+        double maxM = (nowMs - f.ms) / 1000.0 * (250.0 / 3.6);
+        if (geo_distance_m(f.lat, f.lon, lat, lon) > maxM) { f.jumps++; return false; }
+    }
+    f.has = true;
+    f.lat = lat;
+    f.lon = lon;
+    f.ms = nowMs;
+    f.jumps = 0;
+    return true;
 }

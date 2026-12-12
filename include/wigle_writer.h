@@ -36,7 +36,7 @@ inline void wigle_time(char* out, size_t n, uint16_t Y, uint8_t M, uint8_t D, ui
 }
 
 // Uma linha WiGLE, sem quebra de linha. SSID entre aspas (aspas internas dobradas) so quando
-// tiver ',' ou '"'. Devolve o tamanho escrito.
+// tiver ',' ou '"'; caractere de controle vira '?' (uma quebra de linha criaria uma rede falsa). Devolve o tamanho escrito.
 inline size_t wigle_line(char* out, size_t n, const uint8_t mac[6], const char* ssid, uint8_t auth,
                          const char* firstSeen, uint8_t ch, int rssi, double lat, double lon, double altM,
                          double accM) {
@@ -46,7 +46,8 @@ inline size_t wigle_line(char* out, size_t n, const uint8_t mac[6], const char* 
     if (quote) s[k++] = '"';
     for (const char* p = ssid; *p && k + 3 < sizeof(s); p++) {
         if (*p == '"') s[k++] = '"';
-        s[k++] = *p;
+        unsigned char c = (unsigned char)*p;  // sem sinal: acento (>= 0x80) nao e controle
+        s[k++] = (c < 0x20 || c == 0x7F) ? '?' : *p;
     }
     if (quote) s[k++] = '"';
     s[k] = '\0';

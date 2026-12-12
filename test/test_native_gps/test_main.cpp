@@ -19,17 +19,23 @@ void test_gps_labels() {
 void test_status_line_fix() {
     char b[64];
     gps_status_line(b, sizeof(b), GpsState::Fix, true, 7, true, 12, 3, 9);
-    TEST_ASSERT_EQUAL_STRING("GPS: FIX OK   SATS: 7   12:03:09 UTC", b);
+    TEST_ASSERT_EQUAL_STRING("GPS: FIX OK   SATS: 7   09:03:09 BRT", b);
 }
 void test_status_line_no_data_hides_stale() {
     char b[64];
     gps_status_line(b, sizeof(b), GpsState::NoData, true, 7, true, 12, 3, 9);
-    TEST_ASSERT_EQUAL_STRING("GPS: SEM DADOS   SATS: --   --:--:-- UTC", b);
+    TEST_ASSERT_EQUAL_STRING("GPS: SEM DADOS   SATS: --   --:--:-- BRT", b);
 }
 void test_status_line_searching_no_time() {
     char b[64];
     gps_status_line(b, sizeof(b), GpsState::Searching, true, 3, false, 0, 0, 0);
-    TEST_ASSERT_EQUAL_STRING("GPS: BUSCANDO SATS   SATS: 3   --:--:-- UTC", b);
+    TEST_ASSERT_EQUAL_STRING("GPS: BUSCANDO SATS   SATS: 3   --:--:-- BRT", b);
+}
+
+void test_hora_de_brasilia() {
+    TEST_ASSERT_EQUAL_UINT8(22, hour_br(1));
+    TEST_ASSERT_EQUAL_UINT8(12, hour_br(15));
+    TEST_ASSERT_EQUAL_UINT8(0, hour_br(3));
 }
 
 int main() {
@@ -43,5 +49,6 @@ int main() {
     RUN_TEST(test_status_line_fix);
     RUN_TEST(test_status_line_no_data_hides_stale);
     RUN_TEST(test_status_line_searching_no_time);
+    RUN_TEST(test_hora_de_brasilia);
     return UNITY_END();
 }

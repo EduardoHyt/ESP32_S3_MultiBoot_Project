@@ -33,17 +33,17 @@ extern "C" bool cyberdeck_back_take(void) {
 
 static void cyberdeck_exit_button_task(void*) {
     static ExitHold h;
-    static JoyState js;
+    static RstTap tap;
     for (;;) {
         bool pressed = gpio_get_level((gpio_num_t)EXIT_BUTTON_PIN) == 0;
-        // apertou = voltar (como no Bruce); segurou ~1 s = launcher
-        if (joy_update(js, pressed ? JOY_BACK : 0, cyberdeck_now_ms()) == JoyEvent::Back)
-            s_back_requested = true;
+        // toque rapido = voltar, decidido ao soltar (nenhum toque se perde entre as
+        // leituras); segurou ~1 s = launcher
+        if (rst_tap_update(tap, pressed, cyberdeck_now_ms())) s_back_requested = true;
         if (exit_button_update(h, pressed, cyberdeck_now_ms()) || s_exit_requested) {
             launcher_exit_reboot();   // so retorna se falhar
             s_exit_requested = false;
         }
-        vTaskDelay(pdMS_TO_TICKS(30));
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
