@@ -23,12 +23,13 @@
 
 // --- GDO / IRQ Pins ---
 #define PIN_CC1101_GDO0  16
-#define PIN_TOUCH_IRQ    17  // CTP_INT
+#define PIN_TOUCH_IRQ    17  // T_IRQ do XPT2046 (reservado: o codigo le por pressao)
 
-// --- I2C Bus (PN532 NFC/RFID @0x24 + touch FT6336 @0x38) ---
-#define PIN_I2C_SDA       8   // CTP_SDA
-#define PIN_I2C_SCL      18   // CTP_SCL
-#define PIN_TOUCH_RST     2   // CTP_RST
+// --- I2C Bus (PN532 NFC/RFID @0x24) ---
+#define PIN_I2C_SDA       8
+#define PIN_I2C_SCL      18
+// Touch XPT2046 no SPI compartilhado (T_CLK 12, T_DIN 11, T_DO 13); igual ao TOUCH_CS do platformio.ini
+#define PIN_TOUCH_CS      2
 
 // --- UART1 (u-blox NEO-M8N GPS) ---
 #define PIN_GPS_RX       44  // Conectar ao TX do GPS

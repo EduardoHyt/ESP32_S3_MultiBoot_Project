@@ -43,8 +43,8 @@ void test_rect_hit_inside_and_padding() {
 }
 
 void test_exit_hit_still_uses_exit_button() {
-    TEST_ASSERT_TRUE(exit_hit(290, 227));
-    TEST_ASSERT_FALSE(exit_hit(20, 227));
+    TEST_ASSERT_TRUE(exit_hit(214, 307));
+    TEST_ASSERT_FALSE(exit_hit(20, 307));
 }
 
 int main() {

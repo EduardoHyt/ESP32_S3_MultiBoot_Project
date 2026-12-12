@@ -1,0 +1,100 @@
+"""Ajustes do Cyber-Deck no codigo do Bruce (fora da pasta da placa).
+
+Uso: python patch_bruce.py <pasta_do_bruce>
+
+Idempotente: rodar de novo nao muda nada. Confere as ancoras antes de escrever;
+se faltar alguma (outra versao do Bruce), para com erro e nao altera nada.
+"""
+import os
+import sys
+
+# "Low RAM: free WiFi/SD first" falso: o BLE Spam chama radioHasMemForBle() a cada
+# rodada com o Bluetooth ja ligado. Ai o maior bloco DMA livre fica em ~32 KB (o
+# controlador esta usando o resto) e a conferencia de 48 KB falha, mesmo sem precisar
+# de memoria nova (o BLEDevice::init seguinte nao aloca nada). Com o controlador ja
+# ligado, a conferencia passa direto.
+RADIO_MEM = os.path.join("src", "core", "radio_mem.h")
+BLE_OLD = (
+    "static inline bool radioHasMemForBle() {\n"
+    "    // return true; // uncomment to disable it\n"
+)
+BLE_NEW = BLE_OLD + (
+    "#if defined(CONFIG_BT_ENABLED)\n"
+    "    // Cyber-Deck: Bluetooth ja ligado nao precisa de memoria nova\n"
+    "    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) return true;\n"
+    "#endif\n"
+)
+INC_OLD = "#include <esp_heap_caps.h>\n"
+INC_NEW = INC_OLD + (
+    "#if defined(CONFIG_BT_ENABLED)\n"
+    "#include <esp_bt.h> // Cyber-Deck: esp_bt_controller_get_status\n"
+    "#endif\n"
+)
+
+# "Low RAM" verdadeiro: depois de desligar o Bluetooth, a memoria interna fica picada
+# (o maior bloco DMA cai de ~69 KB para ~32 KB) e o controlador precisa de ~38 KB
+# seguidos. Em vez do erro, reinicia o Bruce: o otadata continua no app1, entao ele
+# volta no proprio Bruce com a memoria limpa.
+FAIL_OLD = (
+    "                  radioLargestDmaBlock(), RADIO_BLE_MIN_DMA_BLOCK);\n"
+    "    return false;\n"
+    "}\n"
+)
+FAIL_NEW = (
+    "                  radioLargestDmaBlock(), RADIO_BLE_MIN_DMA_BLOCK);\n"
+    "    // Cyber-Deck: memoria picada so se resolve reiniciando (volta no proprio Bruce)\n"
+    "    log_e(\"cyberdeck: sem memoria para o BLE, reiniciando no Bruce\");\n"
+    "    displayWarning(\"Liberando memoria: reiniciando\", false);\n"
+    "    delay(1500);\n"
+    "    esp_restart();\n"
+    "    return false;\n"
+    "}\n"
+)
+DECL_OLD = "#include <WiFi.h>\n"  # depois dele o String ja existe
+DECL_NEW = DECL_OLD + (
+    "void displayWarning(const String &txt, bool waitKeyPress); // Cyber-Deck (core/display.h)\n"
+)
+
+PATCHES = [
+    (RADIO_MEM, INC_OLD, INC_NEW),
+    (RADIO_MEM, DECL_OLD, DECL_NEW),
+    (RADIO_MEM, BLE_OLD, BLE_NEW),
+    (RADIO_MEM, FAIL_OLD, FAIL_NEW),
+]
+
+
+def _read(path):
+    with open(path, "rb") as f:
+        raw = f.read().decode("utf-8")
+    crlf = "\r\n" in raw
+    return raw.replace("\r\n", "\n"), crlf
+
+
+def _write(path, text, crlf):
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8"))
+
+
+def main(bruce):
+    files = {}
+    for rel, old, new in PATCHES:
+        path = os.path.join(bruce, rel)
+        if path not in files:
+            files[path] = list(_read(path))
+        text = files[path][0]
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            sys.exit("patch_bruce: ancora nao encontrada em %s" % rel)
+        files[path][0] = text.replace(old, new)
+    for path, (text, crlf) in files.items():
+        _write(path, text, crlf)
+    print("patch_bruce: ok (Low RAM falso do BLE)")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main(sys.argv[1])

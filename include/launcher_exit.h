@@ -29,6 +29,7 @@ inline void launcher_exit_reboot() {
         ESP_LOGE("exit", "falha ao apontar boot para ota_0: %s", esp_err_to_name(err));
         return;
     }
+    ESP_LOGE("exit", "sair: voltando ao launcher");
     esp_restart();
 }
 

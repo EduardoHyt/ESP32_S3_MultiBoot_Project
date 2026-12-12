@@ -68,6 +68,20 @@ inline bool joy_hold(JoyState& s, uint8_t mask, uint32_t nowMs, uint32_t ms) {
     return true;
 }
 
+// Marauder: a tela de toque dele se divide em 3 faixas (cima / selecionar / baixo, de
+// cima para baixo). O joystick segurado "toca" no meio da faixa certa: cima -> 1a,
+// MID ou direita -> 2a, baixo -> 3a. 'stable' e a mascara ja sem tremida (JoyState.stable).
+inline bool joy_touch_zone(uint8_t stable, int16_t w, int16_t h, uint16_t* x, uint16_t* y) {
+    int zone;
+    if (stable == JOY_UP) zone = 0;
+    else if (stable == JOY_MID || stable == JOY_RIGHT) zone = 1;
+    else if (stable == JOY_DOWN) zone = 2;
+    else return false;
+    *x = (uint16_t)(w / 2);
+    *y = (uint16_t)(h / 3 * zone + h / 6);
+    return true;
+}
+
 // ---------- Foco: alvos que a tela ja aceita por toque ----------
 
 struct FocusRect { int16_t x, y, w, h; };

@@ -199,6 +199,23 @@ void test_grid_repair_limite() {
     TEST_ASSERT_EQUAL(2, focus_grid_repair(1, 215, 50, 24, 32, g, 2));
 }
 
+void test_touch_zone_marauder() {
+    uint16_t x = 0, y = 0;
+    TEST_ASSERT_TRUE(joy_touch_zone(JOY_UP, 240, 320, &x, &y));
+    TEST_ASSERT_EQUAL_UINT16(120, x);
+    TEST_ASSERT_EQUAL_UINT16(53, y);   // faixa de cima: 0..105
+    TEST_ASSERT_TRUE(joy_touch_zone(JOY_MID, 240, 320, &x, &y));
+    TEST_ASSERT_EQUAL_UINT16(159, y);  // faixa do meio: 106..211
+    TEST_ASSERT_TRUE(joy_touch_zone(JOY_RIGHT, 240, 320, &x, &y));
+    TEST_ASSERT_EQUAL_UINT16(159, y);
+    TEST_ASSERT_TRUE(joy_touch_zone(JOY_DOWN, 240, 320, &x, &y));
+    TEST_ASSERT_EQUAL_UINT16(265, y);  // faixa de baixo: 212..319
+    TEST_ASSERT_FALSE(joy_touch_zone(0, 240, 320, &x, &y));
+    TEST_ASSERT_FALSE(joy_touch_zone(JOY_LEFT, 240, 320, &x, &y));
+    TEST_ASSERT_FALSE(joy_touch_zone(JOY_BACK, 240, 320, &x, &y));
+    TEST_ASSERT_FALSE(joy_touch_zone(JOY_UP | JOY_DOWN, 240, 320, &x, &y));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_press_after_debounce);
@@ -226,5 +243,6 @@ int main(int, char**) {
     RUN_TEST(test_grid_repair_botao_rec);
     RUN_TEST(test_grid_repair_borda_na_linha);
     RUN_TEST(test_grid_repair_limite);
+    RUN_TEST(test_touch_zone_marauder);
     return UNITY_END();
 }

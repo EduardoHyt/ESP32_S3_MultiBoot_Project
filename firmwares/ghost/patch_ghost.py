@@ -1,4 +1,4 @@
-"""Aplica o "sair" do Cyber-Deck e desliga o OTA no Ghost ESP v2.2.2.
+"""Aplica o "sair" e os ajustes da tela do Cyber-Deck, desliga o OTA e pula o SD no boot no Ghost ESP v2.2.2.
 
 Uso: python patch_ghost.py <pasta_do_ghost> <include_do_projeto>
 
@@ -30,7 +30,6 @@ MAIN_INC_NEW = MAIN_INC_OLD + '#include "cyberdeck/cyberdeck_exit.h"\n'
 MAIN_OLD = "void app_main(void) {\n"
 MAIN_NEW = MAIN_OLD + (
     "    cyberdeck_exit_button_task_start();  /* Cyber-Deck: GPIO 4 volta ao launcher */\n"
-    "    cyberdeck_touch_reset();  /* Cyber-Deck: pulso no RST do FT6336 antes do init da tela */\n"
 )
 
 # Toque longo no canto: depois da leitura do touch (coordenadas ja rotacionadas)
@@ -43,6 +42,26 @@ TOUCH_OLD = (
 TOUCH_NEW = TOUCH_OLD + (
     "    cyberdeck_exit_touch(touch_data.state == LV_INDEV_STATE_PR,\n"
     "                         (uint16_t)touch_data.point.x, (uint16_t)touch_data.point.y);\n"
+)
+
+# SD no boot: o SD divide o SPI com a tela e montar no boot congela o LVGL (confirmado por
+# log na placa). O modulo de SD proprio ainda nao esta ligado. Pula a montagem no boot, igual
+# ao skip do modo wireless da CrowPanel que ja existe no mesmo arquivo. Reavaliar quando o
+# modulo de SD chegar (conferir o CS no GPIO 5).
+SDSKIP_OLD = (
+    "    // only need enough time for splash_create to render the progress bar.\n"
+    "    vTaskDelay(pdMS_TO_TICKS(200));\n"
+)
+SDSKIP_NEW = SDSKIP_OLD + (
+    "    /* Cyber-Deck: pula a montagem do SD no boot (SPI compartilhado com a tela\n"
+    "     * congela o LVGL; modulo de SD proprio ainda nao ligado). */\n"
+    "    ESP_LOGI(TAG, \"SD init skipped (Cyber-Deck: SPI compartilhado com a tela)\");\n"
+    "#ifdef CONFIG_WITH_SCREEN\n"
+    "    boot_status_set_progress(100.0f, \"SD desativado\");\n"
+    "    boot_status_signal_completion();\n"
+    "#endif\n"
+    "    vTaskDelete(NULL);\n"
+    "    return;\n"
 )
 
 # OTA: o Ghost ja compila stubs (ota/self_ota/peer_ota) quando a macro e 0.
@@ -63,18 +82,59 @@ COMM_NEW = (
     '         strcmp(CONFIG_BUILD_CONFIG_TEMPLATE, "Pancake") == 0 ||\n'
 )
 
+# ST7789: a tela do Cyber-Deck usa ordem BGR (bit 3 do MADCTL), como o TFT_RGB_ORDER=0
+# do launcher. A tabela generica do driver (retrato, retrato inv., paisagem, paisagem inv.)
+# e RGB; so o bit de cor muda. O em pe do launcher (0x08) e o indice 1.
+MADCTL_OLD = "#else\n\t0xC0, 0x00, 0x60, 0xA0\n#endif\n"
+MADCTL_NEW = "#else\n\t0xC8, 0x08, 0x68, 0xA8  /* Cyber-Deck: BGR */\n#endif\n"
+
+# ST7789: SPI modo 3, o mesmo do launcher (TFT_eSPI). No modo 2 do Ghost o dado muda na
+# borda de subida, justamente a que o ST7789 usa para ler.
+SPIMODE_OLD = "    #define SPI_TFT_SPI_MODE (2)\n"
+SPIMODE_NEW = "    #define SPI_TFT_SPI_MODE (3)  /* Cyber-Deck: igual ao launcher */\n"
+
+# ST7789: LCMCTRL (0xC0) igual ao do launcher. O 0x26 do Ghost liga o XMV, que inverte a
+# troca de eixos do MADCTL (a imagem deitada saia em pe, com as linhas sobrepostas).
+LCM_OLD = "        {ST7789_LCMCTRL, {0x26}, 1},\n"
+LCM_NEW = "        {ST7789_LCMCTRL, {0x0C}, 1},  /* Cyber-Deck: igual ao launcher */\n"
+
+# RST do joystick (GPIO 4) apertado rapido = voltar, pelo evento do botao de sair do Ghost
+BACK_OLD = "#elif defined(CONFIG_USE_JOYSTICK)\n#ifdef CONFIG_USE_TDECK\n"
+BACK_NEW = (
+    "#elif defined(CONFIG_USE_JOYSTICK)\n"
+    "    if (cyberdeck_back_take()) {  /* Cyber-Deck: RST do joystick = voltar */\n"
+    "      last_touch_time = xTaskGetTickCount();\n"
+    "      if (is_backlight_dimmed || is_backlight_off) {\n"
+    "        set_backlight_brightness(100);\n"
+    "        is_backlight_dimmed = false;\n"
+    "        is_backlight_off = false;\n"
+    "      } else {\n"
+    "        InputEvent back_event = {0};\n"
+    "        back_event.type = INPUT_TYPE_EXIT_BUTTON;\n"
+    "        back_event.data.exit_pressed = true;\n"
+    "        xQueueSend(input_queue, &back_event, pdMS_TO_TICKS(10));\n"
+    "      }\n"
+    "    }\n"
+    "#ifdef CONFIG_USE_TDECK\n"
+)
+
 EDITS = [
     ("main/managers/settings_manager.c", COMM_OLD, COMM_NEW),
     ("main/CMakeLists.txt", CMAKE_OLD, CMAKE_NEW),
     ("main/main.c", MAIN_INC_OLD, MAIN_INC_NEW),
     ("main/main.c", MAIN_OLD, MAIN_NEW),
+    ("main/main.c", SDSKIP_OLD, SDSKIP_NEW),
     ("main/managers/display_manager.c", DISP_INC_OLD, DISP_INC_NEW),
     ("main/managers/display_manager.c", TOUCH_OLD, TOUCH_NEW),
+    ("main/managers/display_manager.c", BACK_OLD, BACK_NEW),
     ("include/managers/ota_manager.h", OTA_OLD, OTA_NEW),
+    ("components/lvgl_esp32_drivers/lvgl_tft/st7789.c", MADCTL_OLD, MADCTL_NEW),
+    ("components/lvgl_esp32_drivers/lvgl_tft/st7789.c", LCM_OLD, LCM_NEW),
+    ("components/lvgl_esp32_drivers/lvgl_spi_conf.h", SPIMODE_OLD, SPIMODE_NEW),
 ]
 
 BRIDGE = ["cyberdeck_exit.h", "cyberdeck_exit.cpp"]
-HEADERS = ["exit_logic.h", "launcher_exit.h"]
+HEADERS = ["exit_logic.h", "launcher_exit.h", "screen_layout.h", "joystick_logic.h"]
 
 
 def _read(path):
@@ -127,7 +187,7 @@ def patch(src_dir, include_dir):
         if _read(path) != text:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-    print("patch_ghost: ok (sair + OTA desligado)")
+    print("patch_ghost: ok (sair, OTA desligado, cores BGR, SD fora do boot)")
 
 
 if __name__ == "__main__":

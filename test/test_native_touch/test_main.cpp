@@ -9,10 +9,45 @@ static void assert_point(uint16_t x, uint16_t y, TouchPoint p) {
     TEST_ASSERT_EQUAL_UINT16(y, p.y);
 }
 
-void test_map_swap_only() { assert_point(300, 10, touch_map(10, 300, true, false, false)); }
-void test_map_swap_invert_y() { assert_point(300, 229, touch_map(10, 300, true, false, true)); }
-void test_map_invert_x() { assert_point(319, 0, touch_map(0, 0, true, true, false)); }
-void test_map_clamps_out_of_range() { assert_point(319, 239, touch_map(500, 900, true, false, false)); }
+static const XptCal CAL = {200, 3800, 300, 3700, true, false, false};
+
+void test_xpt_map_corners() {
+    assert_point(0, 0, xpt_map(300, 200, CAL));      // swap: X da tela vem do Y cru
+    assert_point(319, 239, xpt_map(3700, 3800, CAL));
+}
+void test_xpt_map_middle() { assert_point(159, 119, xpt_map(2000, 2000, CAL)); }
+void test_xpt_map_clamps_out_of_range() {
+    assert_point(0, 0, xpt_map(0, 0, CAL));
+    assert_point(319, 239, xpt_map(4095, 4095, CAL));
+}
+void test_xpt_map_invert() {
+    XptCal c = CAL;
+    c.invertX = true;
+    c.invertY = true;
+    assert_point(319, 239, xpt_map(300, 200, c));
+}
+void test_xpt_map_no_swap() {
+    XptCal c = {200, 3800, 300, 3700, false, false, false};
+    assert_point(319, 0, xpt_map(3800, 300, c));
+}
+// Em pe: x_deitado = y_em_pe, y_deitado = 239 - x_em_pe
+void test_xpt_to_portrait() {
+    assert_point(239, 0, xpt_to_portrait({0, 0}));      // canto sup. esq. deitado -> sup. dir. em pe
+    assert_point(0, 319, xpt_to_portrait({319, 239}));  // inf. dir. deitado -> inf. esq. em pe
+    assert_point(0, 0, xpt_to_portrait({0, 239}));
+    assert_point(239, 319, xpt_to_portrait({319, 0}));
+}
+void test_xpt_scale_bad_cal() { TEST_ASSERT_EQUAL_UINT16(0, xpt_scale(2000, 3000, 3000, 319)); }
+void test_xpt_classify() {
+    TEST_ASSERT_TRUE(xpt_classify(0, 2000, 2000) == TouchSample::Up);
+    TEST_ASSERT_TRUE(xpt_classify(399, 2000, 2000) == TouchSample::Up);
+    TEST_ASSERT_TRUE(xpt_classify(400, 2000, 2000) == TouchSample::Down);
+    TEST_ASSERT_TRUE(xpt_classify(2500, 4095, 0) == TouchSample::Down);
+}
+void test_xpt_classify_no_chip() {  // MISO so em 1: cru 8191 e a TFT_eSPI devolve z 0
+    TEST_ASSERT_TRUE(xpt_classify(0, 8191, 8191) == TouchSample::Error);
+    TEST_ASSERT_TRUE(xpt_classify(900, 4096, 100) == TouchSample::Error);
+}
 
 void test_tap_rising_edge() {
     TapDetector d;
@@ -124,12 +159,58 @@ void test_drag_tap_depois_de_arraste() {
     TEST_ASSERT_EQUAL(220, o.y);
 }
 
+// Painel simulado: cru X cresce com o Y da tela (troca), cru Y cai com o X da tela (invertido).
+static void corners_from(const XptCal& truth, uint16_t rx[4], uint16_t ry[4]) {
+    const uint16_t sx[4] = {10, 309, 10, 309}, sy[4] = {10, 10, 229, 229};
+    for (int i = 0; i < 4; i++) {
+        // inverso de xpt_map para o caso swap + invertX
+        uint32_t a = truth.xMin + (uint32_t)(319 - sx[i]) * (truth.xMax - truth.xMin) / 319;
+        uint32_t b = truth.yMin + (uint32_t)sy[i] * (truth.yMax - truth.yMin) / 239;
+        ry[i] = (uint16_t)a;
+        rx[i] = (uint16_t)b;
+    }
+}
+void test_cal_from_corners_swap_invert() {
+    XptCal truth = {250, 3850, 350, 3750, true, true, false};
+    uint16_t rx[4], ry[4];
+    corners_from(truth, rx, ry);
+    XptCal c = xpt_cal_from_corners(rx, ry);
+    TEST_ASSERT_TRUE(c.swapXY);
+    TEST_ASSERT_TRUE(c.invertX);
+    TEST_ASSERT_FALSE(c.invertY);
+    TEST_ASSERT_UINT16_WITHIN(15, 250, c.xMin);
+    TEST_ASSERT_UINT16_WITHIN(15, 3850, c.xMax);
+    TEST_ASSERT_UINT16_WITHIN(15, 350, c.yMin);
+    TEST_ASSERT_UINT16_WITHIN(15, 3750, c.yMax);
+    for (int i = 0; i < 4; i++) {  // as cruzes caem onde foram desenhadas
+        TouchPoint p = xpt_map(rx[i], ry[i], c);
+        TEST_ASSERT_UINT16_WITHIN(2, (i % 2) ? 309 : 10, p.x);
+        TEST_ASSERT_UINT16_WITHIN(2, (i < 2) ? 10 : 229, p.y);
+    }
+}
+void test_cal_from_corners_plain() {
+    const uint16_t rx[4] = {400, 3600, 400, 3600}, ry[4] = {500, 500, 3500, 3500};
+    XptCal c = xpt_cal_from_corners(rx, ry);
+    TEST_ASSERT_FALSE(c.swapXY);
+    TEST_ASSERT_FALSE(c.invertX);
+    TEST_ASSERT_FALSE(c.invertY);
+    TEST_ASSERT_UINT16_WITHIN(2, 400 - 3200 * 10 / 299, c.xMin);
+    TEST_ASSERT_UINT16_WITHIN(2, 500 - 3000 * 10 / 219, c.yMin);
+}
+
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_map_swap_only);
-    RUN_TEST(test_map_swap_invert_y);
-    RUN_TEST(test_map_invert_x);
-    RUN_TEST(test_map_clamps_out_of_range);
+    RUN_TEST(test_xpt_map_corners);
+    RUN_TEST(test_xpt_map_middle);
+    RUN_TEST(test_xpt_map_clamps_out_of_range);
+    RUN_TEST(test_xpt_map_invert);
+    RUN_TEST(test_xpt_map_no_swap);
+    RUN_TEST(test_xpt_to_portrait);
+    RUN_TEST(test_xpt_scale_bad_cal);
+    RUN_TEST(test_xpt_classify);
+    RUN_TEST(test_xpt_classify_no_chip);
+    RUN_TEST(test_cal_from_corners_swap_invert);
+    RUN_TEST(test_cal_from_corners_plain);
     RUN_TEST(test_tap_rising_edge);
     RUN_TEST(test_tap_held_finger_single_tap);
     RUN_TEST(test_tap_finger_down_at_start_ignored);

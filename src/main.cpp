@@ -7,7 +7,7 @@
 #include <esp_partition.h>
 #include "pinout_config.h"
 #include "icons_placeholder.h"
-#include "ft6336.h"
+#include "xpt2046.h"
 #include "launcher_exit.h"
 #include <TinyGPSPlus.h>
 #include "gps_logic.h"
@@ -24,6 +24,8 @@
 #include <WiFi.h>
 
 TFT_eSPI tft = TFT_eSPI();
+// SPI unico do aparelho: o da TFT_eSPI (USE_FSPI_PORT). SD e radios usam este, nunca o SPI global.
+static SPIClass& spiBus() { return TFT_eSPI::getSPIinstance(); }
 
 // Framebuffer do menu na PSRAM (double-buffer): compoe o quadro fora da tela e o envia
 // de uma vez, eliminando o flicker do launcher. Se a alocacao falhar (sem PSRAM),
@@ -42,7 +44,7 @@ enum UIState {
 UIState currentState = STATE_LAUNCHER_MENU;  // sem senha: liga direto no launcher
 
 // Chuva Matrix
-#define COLS 40
+#define COLS (SCREEN_W / 8)  // uma coluna de chuva a cada 8 px
 int dropY[COLS];
 int dropSpeed[COLS];
 
@@ -84,13 +86,27 @@ void joyHandle(JoyEvent e, bool keepTaps);
 // Alvos do menu (joystick e touch). O touch aceita o alvo + MENU_TOUCH_PAD de margem.
 // A ordem importa no handleLauncherTouch: 0..3 firmwares/mapa, 4 titulo.
 constexpr int16_t MENU_TOUCH_PAD = 10;
+// Tela em pe: os 4 itens numa coluna (o joystick fica embaixo da tela: cima/baixo navegam).
+constexpr int16_t MENU_ITEM_X = 30, MENU_ITEM_W = SCREEN_W - 60, MENU_ITEM_H = 40;
 const FocusRect MENU_TARGETS[] = {
-    {20, 50, 120, 30},  {180, 50, 120, 30},   // BRUCE, GHOST
-    {20, 160, 120, 30}, {180, 160, 120, 30},  // MARAUDER, MAPA
-    {20, 2, 120, 14},                         // titulo (POST)
+    {MENU_ITEM_X, 48, MENU_ITEM_W, MENU_ITEM_H},   // BRUCE
+    {MENU_ITEM_X, 112, MENU_ITEM_W, MENU_ITEM_H},  // GHOST
+    {MENU_ITEM_X, 176, MENU_ITEM_W, MENU_ITEM_H},  // MARAUDER
+    {MENU_ITEM_X, 240, MENU_ITEM_W, MENU_ITEM_H},  // MAPA
+    {8, 2, 130, 14},                               // titulo (POST)
 };
 const int MENU_TARGETS_N = sizeof(MENU_TARGETS) / sizeof(MENU_TARGETS[0]);
-const FocusRect EXIT_TARGET[] = {{EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H}};
+// Geo, Historico, mapas e RuView ficam deitados (rotacao 1, 320x240); so o menu e em pe.
+// O "sair" dessas telas fica no canto inferior direito da tela deitada, a mesma distancia
+// das bordas que na tela em pe (exit_logic.h).
+constexpr int16_t LAND_W = 320, LAND_H = 240;
+constexpr int16_t GEO_EXIT_X = LAND_W - (EXIT_SCREEN_W - EXIT_BTN_X);  // 272
+constexpr int16_t GEO_BTN_Y = LAND_H - (EXIT_SCREEN_H - EXIT_BTN_Y);   // 218
+inline bool geoExitHit(uint16_t x, uint16_t y) { return exit_hit_wh(x, y, LAND_W, LAND_H); }
+inline bool geoRectHit(uint16_t x, uint16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t pad) {
+    return rect_hit_wh(x, y, rx, ry, rw, rh, pad, LAND_W, LAND_H);
+}
+const FocusRect EXIT_TARGET[] = {{GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H}};
 
 // Protótipos
 void initMatrix();
@@ -107,6 +123,90 @@ void drawExitButton(int16_t x, int16_t y, int16_t w, int16_t h, const char* labe
 void drawGpsInfo();
 GpsState gpsCurrentState();
 
+#ifdef TOUCH_DEBUG
+// Tela de calibracao (so com -DTOUCH_DEBUG): pede um toque em cada cruz, calcula a
+// calibracao (xpt_cal_from_corners) e mostra os XPT_CAL_* para o platformio.ini. Depois fica
+// num modo de teste: um ponto verde onde o toque cai com a calibracao nova.
+static void calCross(int16_t x, int16_t y, uint16_t color) {
+    tft.drawFastHLine(x - 10, y, 21, color);
+    tft.drawFastVLine(x, y - 10, 21, color);
+}
+
+// Espera um toque firme, devolve a media do cru enquanto apoiado e espera soltar.
+static void calCapture(uint16_t* rx, uint16_t* ry) {
+    for (;;) {
+        uint32_t sx = 0, sy = 0, n = 0;
+        uint16_t x, y;
+        while (true) {
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) == TouchSample::Down) break;
+            delay(10);
+        }
+        delay(60);  // deixa a caneta assentar
+        while (n < 16) {
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) != TouchSample::Down) break;
+            sx += x; sy += y; n++;
+            delay(10);
+        }
+        while (true) {  // espera soltar
+            uint16_t z = xpt2046_raw(&x, &y);
+            if (xpt_classify(z, x, y) != TouchSample::Down) break;
+            delay(10);
+        }
+        delay(150);
+        if (n >= 8) { *rx = sx / n; *ry = sy / n; return; }
+    }
+}
+
+void touchCalibrationScreen() {
+    // A calibracao (XPT_CAL_*) e medida deitada (rotacao 1); o launcher gira para a tela em pe.
+    tft.setRotation(1);
+    xpt2046_set_portrait(false);
+    const int16_t m = XPT_CAL_MARGIN;
+    const int16_t cx[4] = {m, (int16_t)(319 - m), m, (int16_t)(319 - m)};
+    const int16_t cy[4] = {m, m, (int16_t)(239 - m), (int16_t)(239 - m)};
+    uint16_t rx[4], ry[4];
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("CALIBRACAO DO TOUCH", 160, 90, 2);
+    if (!hwStatus.touch) {
+        tft.setTextColor(TFT_RED, TFT_BLACK);
+        tft.drawString("TOUCH NAO RESPONDE: CONFIRA T_DO/T_CS", 160, 120, 2);
+    }
+    for (uint8_t i = 0; i < 4; i++) {
+        tft.drawString("Toque e segure na cruz amarela", 160, 120, 2);
+        calCross(cx[i], cy[i], TFT_YELLOW);
+        calCapture(&rx[i], &ry[i]);
+        calCross(cx[i], cy[i], TFT_DARKGREY);
+    }
+    XptCal c = xpt_cal_from_corners(rx, ry);
+    xpt2046_set_cal(c);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_GREEN, TFT_BLACK);
+    tft.drawString("FOTOGRAFE ESTA TELA", 160, 40, 2);
+    char b[64];
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    snprintf(b, sizeof b, "X %u-%u  Y %u-%u", c.xMin, c.xMax, c.yMin, c.yMax);
+    tft.drawString(b, 160, 70, 2);
+    snprintf(b, sizeof b, "SWAP %d  INV_X %d  INV_Y %d", c.swapXY, c.invertX, c.invertY);
+    tft.drawString(b, 160, 90, 2);
+    for (uint8_t i = 0; i < 4; i++) {
+        snprintf(b, sizeof b, "%u: %u,%u", i + 1, rx[i], ry[i]);
+        tft.drawString(b, 160, 115 + i * 16, 1);
+    }
+    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+    tft.drawString("Agora desenhe: o ponto segue a caneta?", 160, 190, 2);
+    tft.setTextDatum(TL_DATUM);
+    for (;;) {
+        uint16_t x = 0, y = 0;
+        if (xpt2046_sample(&x, &y) == TouchSample::Down) tft.fillCircle(x, y, 2, TFT_GREEN);
+        delay(15);
+    }
+}
+#endif
+
 void setup() {
     Serial.begin(115200);
 
@@ -115,6 +215,7 @@ void setup() {
     pinMode(PIN_SD_CS, OUTPUT);    digitalWrite(PIN_SD_CS, HIGH);
     pinMode(PIN_CC1101_CS, OUTPUT);digitalWrite(PIN_CC1101_CS, HIGH);
     pinMode(PIN_NRF24_CS, OUTPUT); digitalWrite(PIN_NRF24_CS, HIGH);
+    pinMode(PIN_TOUCH_CS, OUTPUT); digitalWrite(PIN_TOUCH_CS, HIGH);
 
     pinMode(PIN_TFT_BL, OUTPUT);
     digitalWrite(PIN_TFT_BL, HIGH);
@@ -123,25 +224,39 @@ void setup() {
     for (uint8_t p : joyPins) pinMode(p, INPUT_PULLUP);
     pinMode(PIN_EXIT_BTN, INPUT_PULLUP);  // RST do joystick: no launcher = voltar
 
-    SPI.begin(PIN_SPI_SCLK, PIN_SPI_MISO, PIN_SPI_MOSI);
-    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-    hwStatus.touch = ft6336_begin(Wire, PIN_TOUCH_RST);
+    // O barramento SPI e aberto pelo tft.init() (pinos 11/12/13). Tela, SD e radios usam
+    // o mesmo objeto (spiBus()): com dois objetos no mesmo SPI2 o core 3.x zera o barramento.
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);  // PN532
 
     // GPS sempre ativo, inclusive quando o boot pula o diagnostico
     Serial1.setRxBufferSize(1024);
     Serial1.begin(9600, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
 
     tft.init();
-    tft.setRotation(1); // Paisagem 320x240
+    tft.setRotation(0); // em pe, 240x320 (joystick embaixo da tela)
     tft.fillScreen(TFT_BLACK);
+    hwStatus.touch = xpt2046_begin(tft);  // touch no mesmo SPI: depois do tft.init()
+#ifdef TOUCH_DEBUG
+    touchCalibrationScreen();  // nao volta: so para calibrar
+#endif
 
     initMatrix();
-    // Framebuffer do menu (320x240x16bpp = 150KB) na PSRAM para o double-buffer.
+    // Framebuffer do menu (240x320x16bpp = 150KB) na PSRAM para o double-buffer.
     menuFb.setColorDepth(16);
-    menuFbReady = (menuFb.createSprite(320, 240) != nullptr);
+    menuFbReady = (menuFb.createSprite(SCREEN_W, SCREEN_H) != nullptr);
     // Liga (ou volta de um firmware pelo "sair") direto no menu, sem senha nem diagnostico.
     // O diagnostico (POST) roda ao tocar no titulo do menu.
     renderMenuFrame();
+}
+
+// Menu em pe (rotacao 0); Geo, Historico, mapas e RuView deitados (rotacao 1). Gira a tela
+// e o toque juntos; so redesenha quem chama.
+void screenPortrait(bool portrait) {
+    uint8_t rot = portrait ? 0 : 1;
+    if (tft.getRotation() == rot) return;
+    tft.setRotation(rot);
+    xpt2046_set_portrait(portrait);
+    tft.fillScreen(TFT_BLACK);
 }
 
 // Desenho do botao "sair" com TFT_eSPI (os firmwares usam o proprio callback).
@@ -172,7 +287,7 @@ void idle(uint32_t ms, bool keepTaps) {
         gpsPoll();
         geoRecTick();  // REC continua gravando no HIST e no RADAR (so faz algo com o REC ligado)
         uint16_t tx, ty;
-        if (ft6336_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
+        if (xpt2046_tap(&tx, &ty) && keepTaps) latch_put(tapLatch, tx, ty);
         JoyEvent e = joyPoll();
         if (e != JoyEvent::None) joyHandle(e, keepTaps);
         delay(5);
@@ -264,7 +379,7 @@ void joyHandle(JoyEvent e, bool keepTaps) {
 // Toque guardado primeiro; senao, le o touch agora.
 bool takeTap(uint16_t* x, uint16_t* y) {
     if (latch_take(tapLatch, x, y)) return true;
-    return ft6336_tap(x, y);
+    return xpt2046_tap(x, y);
 }
 
 GpsState gpsCurrentState() {
@@ -278,6 +393,7 @@ void loop() {
     bool touched = takeTap(&x, &y);
 
     if (currentState == STATE_LAUNCHER_MENU) {
+        screenPortrait(true);
         focusSet(MENU_TARGETS, MENU_TARGETS_N, -1, true);
         renderMenuFrame();
         if (touched) {
@@ -299,7 +415,7 @@ void loop() {
 
 void initMatrix() {
     for (int i = 0; i < COLS; i++) {
-        dropY[i] = random(-240, 0);
+        dropY[i] = random(-SCREEN_H, 0);
         dropSpeed[i] = random(4, 11);
     }
 }
@@ -328,7 +444,7 @@ void renderMatrix(G& g) {
         g.drawChar(c2, px, dropY[i]);
 
         dropY[i] += dropSpeed[i];
-        if (dropY[i] > 250) {
+        if (dropY[i] > SCREEN_H + 10) {
             dropY[i] = random(-60, 0);
             dropSpeed[i] = random(4, 11);
         }
@@ -352,15 +468,15 @@ uint16_t rfColor(ChipCheck c) {
 
 // Le o VERSION do CC1101 (0x00/0xFF = nada respondendo).
 uint8_t rfReadCc1101Version() {
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    spiBus().beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
     digitalWrite(PIN_CC1101_CS, LOW);
     // O CC1101 baixa o MISO quando o oscilador esta pronto.
     uint32_t t0 = millis();
     while (digitalRead(PIN_SPI_MISO) == HIGH && millis() - t0 < 10) {}
-    SPI.transfer(CC1101_READ_VERSION);
-    uint8_t v = SPI.transfer(0x00);
+    spiBus().transfer(CC1101_READ_VERSION);
+    uint8_t v = spiBus().transfer(0x00);
     digitalWrite(PIN_CC1101_CS, HIGH);
-    SPI.endTransaction();
+    spiBus().endTransaction();
     return v;
 }
 
@@ -368,12 +484,12 @@ uint8_t rfReadCc1101Version() {
 uint8_t rfReadNrf24SetupAw() {
     pinMode(PIN_NRF24_CE, OUTPUT);
     digitalWrite(PIN_NRF24_CE, LOW);
-    SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+    spiBus().beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
     digitalWrite(PIN_NRF24_CS, LOW);
-    SPI.transfer(NRF24_READ_SETUP_AW);
-    uint8_t v = SPI.transfer(0xFF);
+    spiBus().transfer(NRF24_READ_SETUP_AW);
+    uint8_t v = spiBus().transfer(0xFF);
     digitalWrite(PIN_NRF24_CS, HIGH);
-    SPI.endTransaction();
+    spiBus().endTransaction();
     return v;
 }
 
@@ -425,8 +541,8 @@ void runHardwareDiagnostics() {
     typeLine(hwStatus.gps ? "[OK]   GPS NMEA" : "[FAIL] GPS NO DATA",
              hwStatus.gps ? 0x07E0 : TFT_RED, 126);
 
-    // 6. Touch capacitivo FT6336 (detectado no setup)
-    typeLine(hwStatus.touch ? "[OK]   TOUCH FT6336" : "[FAIL] TOUCH FT6336",
+    // 6. Touch resistivo XPT2046 (detectado no setup)
+    typeLine(hwStatus.touch ? "[OK]   TOUCH XPT2046" : "[FAIL] TOUCH XPT2046",
              hwStatus.touch ? 0x07E0 : TFT_RED, 148);
 
     idle(400, false);
@@ -437,7 +553,7 @@ void runHardwareDiagnostics() {
     currentState = STATE_LAUNCHER_MENU;
 }
 
-// Barra superior + grade 2x2 do launcher, por cima do Matrix, no alvo g.
+// Barra superior + coluna de itens do launcher, por cima do Matrix, no alvo g.
 template <typename G>
 void renderMenuChrome(G& g) {
     if (!hwStatus.touch) {
@@ -445,41 +561,36 @@ void renderMenuChrome(G& g) {
         g.setTextDatum(BC_DATUM);
         g.setTextSize(1);
         g.setTextColor(TFT_RED, TFT_BLACK);
-        g.drawString("TOUCH NAO RESPONDE - USE O JOYSTICK", 160, 238);
+        g.drawString("TOUCH NAO RESPONDE - USE O JOYSTICK", SCREEN_CX, SCREEN_H - 2);
     }
     // Barra Superior
-    g.fillRect(0, 0, 320, 18, TFT_BLACK);
-    g.drawFastHLine(0, 18, 320, 0x07E0);
+    g.fillRect(0, 0, SCREEN_W, 18, TFT_BLACK);
+    g.drawFastHLine(0, 18, SCREEN_W, 0x07E0);
     g.setTextDatum(TL_DATUM);
     g.setTextSize(1);
     g.setTextColor(0x07E0);
     g.drawString("ESP32-S3 MULTI-BOOT", 8, 5);
-    g.drawRect(290, 4, 22, 10, 0x07E0);
-    g.fillRect(292, 6, 16, 6, 0x07E0);
+    g.drawRect(SCREEN_W - 30, 4, 22, 10, 0x07E0);
+    g.fillRect(SCREEN_W - 28, 6, 16, 6, 0x07E0);
 
-    // Grid 2x2 sem bordas (flutuando sobre o Matrix). Fundo preto na area de cada nome:
+    // Itens sem borda (flutuando sobre o Matrix). Fundo preto na area de cada nome:
     // a chuva nao passa por cima das letras.
     for (int i = 0; i < 4; i++)
         g.fillRect(MENU_TARGETS[i].x, MENU_TARGETS[i].y, MENU_TARGETS[i].w, MENU_TARGETS[i].h, TFT_BLACK);
-    // Q1: BRUCE (Top-Left)
+    auto midY = [](int i) { return MENU_TARGETS[i].y + MENU_TARGETS[i].h / 2; };
     g.setTextDatum(MC_DATUM);
-    g.setTextColor(TFT_CYAN);
     g.setTextSize(2);
-    g.drawString("BRUCE", 80, 65);
-
-    // Q2: GHOST ESP (Top-Right)
+    g.setTextColor(TFT_CYAN);
+    g.drawString("BRUCE", SCREEN_CX, midY(0));
     g.setTextColor(0x915F); // Roxo Neon
-    g.drawString("GHOST ESP", 240, 65);
-
-    // Q3: MARAUDER (Bottom-Left)
+    g.drawString("GHOST ESP", SCREEN_CX, midY(1));
     g.setTextColor(TFT_RED);
-    g.drawString("MARAUDER", 80, 175);
-
-    // Q4: HACKER MAP / GEO EXPLOIT (Bottom-Right)
+    g.drawString("MARAUDER", SCREEN_CX, midY(2));
+    // HACKER MAP / GEO EXPLOIT
     g.setTextSize(1);
-    g.drawString("HACKER MAP", 240, 168);
+    g.drawString("HACKER MAP", SCREEN_CX, midY(3) - 7);
     g.setTextColor(TFT_WHITE);
-    g.drawString("GEO EXPLOIT", 240, 182);
+    g.drawString("GEO EXPLOIT", SCREEN_CX, midY(3) + 7);
 
     // Nota: Para exibir seus bitmaps RGB565 convertidos pelo tools/convert_icons.py:
     // g.pushImage(32, 24, ICON_WIDTH, ICON_HEIGHT, bruce_icon, CHROMA_KEY_COLOR);
@@ -525,8 +636,8 @@ void launchPartition(const char* label) {
 
     if (partition != NULL) {
         tft.setTextColor(0x07E0);
-        tft.drawString("SWITCHING BOOT PARTITION...", 160, 110);
-        tft.drawString(label, 160, 130);
+        tft.drawString("SWITCHING BOOT PARTITION...", SCREEN_CX, SCREEN_CY - 10);
+        tft.drawString(label, SCREEN_CX, SCREEN_CY + 10);
         idle(700, false);
         // Falha (ex.: imagem invalida) -> mostra o erro em vez de reiniciar.
         esp_err_t err = esp_ota_set_boot_partition(partition);
@@ -534,14 +645,16 @@ void launchPartition(const char* label) {
         tft.fillScreen(TFT_BLACK);
         tft.setTextColor(TFT_RED);
         tft.setTextSize(1);
-        tft.drawString("IMAGEM INVALIDA NA PARTICAO", 160, 105);
-        tft.drawString(esp_err_to_name(err), 160, 125);
-        tft.drawString("Regrave o .bin com tools/flash_firmwares.py", 160, 145);
+        tft.drawString("IMAGEM INVALIDA NA PARTICAO", SCREEN_CX, SCREEN_CY - 25);
+        tft.drawString(esp_err_to_name(err), SCREEN_CX, SCREEN_CY - 5);
+        tft.drawString("Regrave o .bin com", SCREEN_CX, SCREEN_CY + 15);
+        tft.drawString("tools/flash_firmwares.py", SCREEN_CX, SCREEN_CY + 30);
     } else {
         tft.setTextColor(TFT_RED);
-        tft.drawString("PARTITION EMPTY!", 160, 105);
+        tft.drawString("PARTITION EMPTY!", SCREEN_CX, SCREEN_CY - 15);
         tft.setTextSize(1);
-        tft.drawString("Grave o binario .bin na particao via esptool", 160, 130);
+        tft.drawString("Grave o binario .bin na", SCREEN_CX, SCREEN_CY + 10);
+        tft.drawString("particao via esptool", SCREEN_CX, SCREEN_CY + 25);
     }
     idle(1800, false);
     tapLatch = TapLatch();
@@ -578,7 +691,7 @@ bool ensureSd() {
         SD.end();
         hwStatus.sdCard = false;
     }
-    hwStatus.sdCard = SD.begin(PIN_SD_CS);
+    hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus());
     return hwStatus.sdCard;
 }
 
@@ -596,12 +709,12 @@ void clearGeoBand(int16_t y, int16_t h) {
 }
 
 void drawButton(int16_t x, const char* label, uint16_t color) {
-    tft.fillRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
-    tft.drawRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
+    tft.fillRect(x, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
+    tft.drawRect(x, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
     tft.setTextDatum(MC_DATUM);
     tft.setTextSize(1);
     tft.setTextColor(color);
-    tft.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
+    tft.drawString(label, x + EXIT_BTN_W / 2, GEO_BTN_Y + EXIT_BTN_H / 2);
 }
 
 void drawGeoButtons() {
@@ -611,13 +724,13 @@ void drawGeoButtons() {
     drawButton(RV_BTN_X, "RADAR", TFT_YELLOW);
     drawButton(MAP_BTN_X, "MAPA", TFT_CYAN);
     // "sair" no canto inferior direito (aqui so volta ao menu, sem reiniciar)
-    launcher_exit_draw(drawExitButton);
+    drawExitButton(GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, "sair");
     static const FocusRect GEO_TARGETS[] = {
-        {REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-        {HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-        {RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-        {MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-        {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {REC_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {HIST_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {RV_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {MAP_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+        {GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
     };
     // Com o REC ligado, LFT/RST nao saem (o "sair" da Geo para a gravacao): so o toque
     // ou o MID no "sair".
@@ -765,6 +878,7 @@ void drawGeoScreen() {
 }
 
 void runGeoRuViewApp() {
+    screenPortrait(false);
     drawGeoScreen();
     tapLatch = TapLatch();  // toque duplo no menu nao pode cair num botao desta tela
     uint32_t lastGpsDraw = millis();
@@ -782,23 +896,23 @@ void runGeoRuViewApp() {
         }
         uint16_t x, y;
         if (takeTap(&x, &y)) {
-            if (exit_hit(x, y)) {
+            if (geoExitHit(x, y)) {
                 geoRecStop();
                 currentState = STATE_LAUNCHER_MENU;
                 break;
             }
-            if (rect_hit(x, y, REC_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            if (geoRectHit(x, y, REC_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 if (geoRec) geoRecStop();
                 else geoRecStart();
                 drawGeoButtons();
                 drawRecStatus();
-            } else if (rect_hit(x, y, HIST_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            } else if (geoRectHit(x, y, HIST_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 currentState = STATE_HISTORY;  // o REC continua gravando (idle)
                 break;
-            } else if (rect_hit(x, y, RV_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            } else if (geoRectHit(x, y, RV_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 currentState = STATE_RUVIEW;   // o REC continua gravando (idle)
                 break;
-            } else if (rect_hit(x, y, MAP_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            } else if (geoRectHit(x, y, MAP_BTN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 runLiveMap();  // o REC continua gravando
                 drawGeoScreen();
                 tapLatch = TapLatch();
@@ -928,7 +1042,7 @@ void drawHistoryList() {
 
     drawButton(HIST_UP_X, "ACIMA", histTop > 0 ? 0x07E0 : 0x0200);
     drawButton(HIST_DOWN_X, "ABAIXO", histTop + HIST_ROWS < histCount ? 0x07E0 : 0x0200);
-    launcher_exit_draw(drawExitButton);
+    drawExitButton(GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, "sair");
 
     // Alvos: linhas visiveis, ACIMA, ABAIXO e sair (o LFT sem alvo a esquerda = sair)
     static FocusRect histTargets[HIST_ROWS + 3];
@@ -939,20 +1053,20 @@ void drawHistoryList() {
     // Troca de pagina muda o numero de linhas: o botao focado continua o mesmo botao
     if (focusT == histTargets && focusIdx >= 0) focusIdx = focus_keep_role(focusIdx, histTargetRows, n);
     histTargetRows = n;
-    histTargets[n++] = {HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
-    histTargets[n++] = {HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = {HIST_UP_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    histTargets[n++] = {HIST_DOWN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
     histTargets[n++] = EXIT_TARGET[0];
     focusSet(histTargets, n, n - 1, false);
 }
 
 // Espera o toque em "sair" (o idle guarda o toque no latch; o takeTap o entrega).
 void waitExitTap() {
-    launcher_exit_draw(drawExitButton);
+    drawExitButton(GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, "sair");
     focusSet(EXIT_TARGET, 1, 0, false);  // MID ou LFT saem
     tapLatch = TapLatch();
     uint16_t x, y;
     while (true) {
-        if (takeTap(&x, &y) && exit_hit(x, y)) break;
+        if (takeTap(&x, &y) && geoExitHit(x, y)) break;
         idle(30);
     }
 }
@@ -967,7 +1081,7 @@ bool histScanTick(uint32_t n) {
     JoyEvent je = joyPoll();
     if (je == JoyEvent::Left || je == JoyEvent::Back) return true;  // LFT/RST = voltar tambem cancela
     uint16_t x, y;
-    return ft6336_tap(&x, &y) && exit_hit(x, y);
+    return xpt2046_tap(&x, &y) && geoExitHit(x, y);
 }
 
 // Detalhe: le o arquivo (2 passadas: resumo/limites, depois desenho) e espera "sair".
@@ -1097,9 +1211,9 @@ constexpr bool MAP_BYTES_SWAP = false;
 const int16_t MAP_ZIN_X = 4, MAP_ZOUT_X = 64;  // 60 px: areas de toque sem sobrepor
 const int16_t MAP_TOP_H = 14, MAP_FOOT_Y = 200;
 static const FocusRect MAP_BTN_TARGETS[] = {
-    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZIN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
 };
 
 // Le o arquivo uma vez: pontos, caixa e resumo. 1 = ok, 0 = erro ao abrir, -1 = cancelado.
@@ -1190,11 +1304,11 @@ void mapDrawTiles() {
 }
 
 void mapButton(int16_t x, const char* label, uint16_t color) {
-    menuFb.fillRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
-    menuFb.drawRect(x, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
+    menuFb.fillRect(x, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, TFT_BLACK);
+    menuFb.drawRect(x, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, color);
     menuFb.setTextDatum(MC_DATUM);
     menuFb.setTextColor(color);
-    menuFb.drawString(label, x + EXIT_BTN_W / 2, EXIT_BTN_Y + EXIT_BTN_H / 2);
+    menuFb.drawString(label, x + EXIT_BTN_W / 2, GEO_BTN_Y + EXIT_BTN_H / 2);
 }
 
 // Redes (quadrados 3x3 na cor do RSSI com borda preta; sem RSSI, ciano).
@@ -1318,7 +1432,7 @@ void mapDrawFrame(const HistEntry& e, bool cursor) {
     mapDrawFoot(mapSum, true);
     mapButton(MAP_ZIN_X, "+", mapView.z < MAP_ZMAX ? 0x07E0 : 0x0200);
     mapButton(MAP_ZOUT_X, "-", mapView.z > MAP_ZMIN ? 0x07E0 : 0x0200);
-    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    mapButton(GEO_EXIT_X, "sair", 0x07E0);
     menuFb.pushSprite(0, 0);
 }
 
@@ -1366,13 +1480,13 @@ enum class MapEv : uint8_t { None, Redraw, Pan, Tap, Center, Quit };
 // Espera o dedo que abriu a tela sair (soltar nao pode virar toque) e limpa o latch.
 void mapInputStart() {
     uint16_t x, y;
-    while (ft6336_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
+    while (xpt2046_read(&x, &y)) { gpsPoll(); geoRecTick(); delay(10); }
     tapLatch = TapLatch();
 }
 
 MapEv mapInput(MapIn& in, uint16_t* tx, uint16_t* ty) {
     uint16_t x, y;
-    TouchSample ts = ft6336_sample(&x, &y);
+    TouchSample ts = xpt2046_sample(&x, &y);
     if (ts != TouchSample::Error) {
         DragOut o = drag_update(in.drag, ts == TouchSample::Down, x, y);
         if (o.ev == DragEv::Move) { map_pan(mapView, o.dx, o.dy); return MapEv::Pan; }
@@ -1403,9 +1517,9 @@ MapEv mapInput(MapIn& in, uint16_t* tx, uint16_t* ty) {
 
 // Toque na analise. true = sair.
 bool mapHandleTap(uint16_t x, uint16_t y) {
-    if (exit_hit(x, y)) return true;
-    if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
-    else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
+    if (geoExitHit(x, y)) return true;
+    if (geoRectHit(x, y, MAP_ZIN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
+    else if (geoRectHit(x, y, MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
     else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) mapOpenPopup(mapPick(mapPts, mapN, x, y, MAP_TAP_RADIUS));
     return false;
 }
@@ -1474,11 +1588,11 @@ constexpr double LIVE_RELOAD_M = 1500.0;
 constexpr double LIVE_ARROW_KMH = 3.0;
 const int16_t LIVE_REC_X = 124, LIVE_CTR_X = 184;
 static const FocusRect LIVE_TARGETS[] = {
-    {MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
-    {EXIT_BTN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZIN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_REC_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {LIVE_CTR_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
+    {GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H},
 };
 
 MapPoint* liveOld = nullptr;   // redes antigas no raio (PSRAM)
@@ -1749,7 +1863,7 @@ void liveDrawFrame(bool cursor, bool fix, int32_t gx, int32_t gy) {
     if (geoRec) mapButton(LIVE_REC_X, "PARAR", TFT_RED);
     else mapButton(LIVE_REC_X, "REC", 0x07E0);
     mapButton(LIVE_CTR_X, "CENTRO", liveFollow ? 0x0200 : TFT_CYAN);
-    mapButton(EXIT_BTN_X, "sair", 0x07E0);
+    mapButton(GEO_EXIT_X, "sair", 0x07E0);
     menuFb.pushSprite(0, 0);
 }
 
@@ -1826,13 +1940,13 @@ void runLiveMap() {
         MapEv ev = mapInput(in, &x, &y);
         if (ev == MapEv::Quit) break;
         if (ev == MapEv::Tap) {
-            if (exit_hit(x, y)) break;
-            if (rect_hit(x, y, MAP_ZIN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
-            else if (rect_hit(x, y, MAP_ZOUT_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
-            else if (rect_hit(x, y, LIVE_REC_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            if (geoExitHit(x, y)) break;
+            if (geoRectHit(x, y, MAP_ZIN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, +1);
+            else if (geoRectHit(x, y, MAP_ZOUT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) map_zoom(mapView, -1);
+            else if (geoRectHit(x, y, LIVE_REC_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 if (geoRec) geoRecStop();
                 else geoRecStart();
-            } else if (rect_hit(x, y, LIVE_CTR_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            } else if (geoRectHit(x, y, LIVE_CTR_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 liveFollow = true;
                 if (fix) { mapView.cx17 = gx; mapView.cy17 = gy; }
             } else if (y >= MAP_TOP_H && y < MAP_FOOT_Y) {
@@ -1857,6 +1971,7 @@ void runLiveMap() {
 }
 
 void runHistoryApp() {
+    screenPortrait(false);
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
     tft.setTextSize(1);
@@ -1869,16 +1984,16 @@ void runHistoryApp() {
         gpsPoll();
         uint16_t x, y;
         if (takeTap(&x, &y)) {
-            if (exit_hit(x, y)) {
+            if (geoExitHit(x, y)) {
                 currentState = STATE_GEO_RUVIEW;
                 break;
             }
-            if (rect_hit(x, y, HIST_UP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            if (geoRectHit(x, y, HIST_UP_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 if (histTop > 0) {
                     histTop = histTop >= HIST_ROWS ? histTop - HIST_ROWS : 0;
                     drawHistoryList();
                 }
-            } else if (rect_hit(x, y, HIST_DOWN_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+            } else if (geoRectHit(x, y, HIST_DOWN_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 if (histTop + HIST_ROWS < histCount) {
                     histTop += HIST_ROWS;
                     drawHistoryList();
@@ -2003,16 +2118,17 @@ void rvDraw(const HistEntry* e, int status) {
         }
     }
     if (rvWigleCount() > 1) drawButton(RV_SWAP_X, "TROCA", TFT_CYAN);
-    launcher_exit_draw(drawExitButton);
+    drawExitButton(GEO_EXIT_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, "sair");
 
     static FocusRect rvTargets[2];
     int n = 0;
-    if (rvWigleCount() > 1) rvTargets[n++] = {RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
+    if (rvWigleCount() > 1) rvTargets[n++] = {RV_SWAP_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H};
     rvTargets[n++] = EXIT_TARGET[0];
     focusSet(rvTargets, n, n - 1, false);
 }
 
 void runRuViewApp() {
+    screenPortrait(false);
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
     tft.setTextSize(1);
@@ -2027,12 +2143,12 @@ void runRuViewApp() {
         gpsPoll();
         uint16_t x, y;
         if (takeTap(&x, &y)) {
-            if (exit_hit(x, y)) {
+            if (geoExitHit(x, y)) {
                 currentState = STATE_GEO_RUVIEW;
                 break;
             }
             if (rvWigleCount() > 1 &&
-                rect_hit(x, y, RV_SWAP_X, EXIT_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
+                geoRectHit(x, y, RV_SWAP_X, GEO_BTN_Y, EXIT_BTN_W, EXIT_BTN_H, EXIT_HIT_PAD)) {
                 idx = rvNextWigle(idx);
                 status = rvLoad(histList[idx]);
                 rvDraw(&histList[idx], status);
