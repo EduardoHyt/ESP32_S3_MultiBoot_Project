@@ -31,6 +31,21 @@ BLE_SPAM = (
     "    BLEDevice::deinit();\n"
     "}\n"
 )
+KEYBOARD = (
+    "#include \"mykeyboard.h\"\n"
+    "template <int KeyboardHeight, int KeyboardWidth>\n"
+    "String generalKeyboard(\n"
+    "    String current_text, int max_size, String textbox_title, char keys[KeyboardHeight][KeyboardWidth][2],\n"
+    "    bool mask_input = false\n"
+    ") {\n"
+    "    max_FM_size = tftWidth / (LW * FM) - 1;\n"
+    "    resetTftDisplay();\n"
+    "    touchPoint.Clear();\n"
+    "\n"
+    "    /* SUPPORT VARIABLES */\n"
+    "    bool caps = false;\n"
+    "}\n"
+)
 
 
 class PatchBruceTest(unittest.TestCase):
@@ -44,6 +59,9 @@ class PatchBruceTest(unittest.TestCase):
         self.spam = os.path.join(self.dir, "src", "modules", "ble", "ble_spam.cpp")
         with open(self.spam, "w", encoding="utf-8", newline="\r\n") as f:
             f.write(BLE_SPAM)
+        self.kbd = os.path.join(self.dir, "src", "core", "mykeyboard.cpp")
+        with open(self.kbd, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(KEYBOARD)
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -83,6 +101,17 @@ class PatchBruceTest(unittest.TestCase):
         self.assertNotIn("BLEDevice::deinit();", text[:fim])
         self.assertIn("setOwnAddrType(BLE_OWN_ADDR_PUBLIC);", text[:fim])
         self.assertIn("BLEDevice::deinit();", text[fim:])
+
+    def test_teclado_avisa_o_joystick_enquanto_aberto(self):
+        patch_bruce.main(self.dir)
+        with open(self.kbd, "rb") as f:
+            text = f.read().decode("utf-8").replace("\r\n", "\n")
+        # a marca existe fora da funcao e e criada no inicio do teclado (apaga ao sair por qualquer return)
+        self.assertLess(text.index("extern bool cdKeyboardOpen;"), text.index("String generalKeyboard("))
+        guarda = "    CdKeyboardGuard cdKbdGuard; // Cyber-Deck"
+        self.assertLess(text.index("touchPoint.Clear();"), text.index(guarda))
+        self.assertLess(text.index(guarda), text.index("/* SUPPORT VARIABLES */"))
+        self.assertEqual(text.count(guarda), 1)
 
     def test_idempotente_e_mantem_crlf(self):
         patch_bruce.main(self.dir)
