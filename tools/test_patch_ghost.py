@@ -71,6 +71,23 @@ FAKE = {
         "    0x00, 0xC0, 0xA0, 0x60\n#elif CONFIG_LV_PREDEFINED_DISPLAY_TTGO\n"
         "\t0x60, 0xA0, 0x00, 0xC0\n#else\n\t0xC0, 0x00, 0x60, 0xA0\n#endif\n    };\n"
     ),
+    "main/core/commands/cmd_portal.c": (
+        "static void sinkhole_https_print_status(void) {\n"
+        "    char last[SINKHOLE_HTTPS_MAX_HOST];\n"
+        "    char clients[SINKHOLE_HTTPS_ACCEPTED_MAX * (SINKHOLE_HTTPS_MAX_HOST + 20)];\n"
+        "    size_t len = sinkhole_https_accepted_clients(clients, sizeof(clients));\n"
+        "    if (len > 0) {\n    }\n\n"
+        "    char list[SINKHOLE_INTERCEPT_MAX * (SINKHOLE_MAX_DOMAIN + 1)];\n"
+        "    len = dns_sinkhole_list_intercept(list, sizeof(list));\n"
+        "}\n"
+        "void handle_sinkhole_cmd(int argc, char **argv) {\n"
+        "        if (strcmp(argv[2], \"list\") == 0) {\n"
+        "            char list[SINKHOLE_INTERCEPT_MAX * (SINKHOLE_MAX_DOMAIN + 1)];\n"
+        "            size_t len = dns_sinkhole_list_intercept(list, sizeof(list));\n"
+        "            if (len == 0) {\n"
+        "        }\n"
+        "}\n"
+    ),
 }
 
 
@@ -190,6 +207,20 @@ class PatchGhostTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             patch_ghost.patch(self.root, INCLUDE)
         self.assertIn("options_screen.c", str(ctx.exception))
+
+    def test_sinkhole_buffers_off_the_serial_stack(self):
+        # A SerialTask tem 8 KB de pilha; o "sinkhole status" usava ~11 KB e estourava por
+        # cima do driver USB. Os buffers grandes vao para um buffer unico na PSRAM.
+        patch_ghost.patch(self.root, INCLUDE)
+        portal = read(self.root, "main/core/commands/cmd_portal.c")
+        self.assertNotIn("char clients[", portal)
+        self.assertNotIn("char list[", portal)
+        self.assertIn("MALLOC_CAP_SPIRAM", portal)
+        self.assertLess(portal.index("static char *cd_sinkhole_buf(void)"),
+                        portal.index("static void sinkhole_https_print_status(void)"))
+        self.assertEqual(portal.count("CD_SINKHOLE_BUF_SIZE);"), 3)
+        self.assertNotIn("sizeof(clients)", portal)
+        self.assertNotIn("sizeof(list)", portal)
 
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
