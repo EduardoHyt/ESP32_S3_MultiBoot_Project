@@ -118,7 +118,58 @@ BACK_NEW = (
     "#ifdef CONFIG_USE_TDECK\n"
 )
 
+# Sinkhole: os comandos rodam na SerialTask, que tem 8 KB de pilha na RAM interna. O
+# "sinkhole status" usava ~11 KB (handle_sinkhole_cmd 4,5 KB + print_status 6,6 KB, medidos
+# no binario) e estourava por cima do driver USB-JTAG: o Ghost caia 30-80 s depois
+# (assert no mutex ou lista do ringbuffer corrompida). Os buffers grandes (2,2 KB e 4,1 KB)
+# passam para um buffer unico na PSRAM, criado no 1o uso. So a SerialTask usa (um comando
+# por vez) e os dois usos do print_status sao em sequencia.
+PORTAL = "main/core/commands/cmd_portal.c"
+SINK_FN_OLD = "static void sinkhole_https_print_status(void) {\n"
+SINK_FN_NEW = (
+    "/* Cyber-Deck: buffer grande fora da pilha da SerialTask (8 KB), na PSRAM. */\n"
+    "#define CD_SINKHOLE_BUF_SIZE (SINKHOLE_INTERCEPT_MAX * (SINKHOLE_MAX_DOMAIN + 1))\n"
+    "_Static_assert(CD_SINKHOLE_BUF_SIZE >= SINKHOLE_HTTPS_ACCEPTED_MAX * (SINKHOLE_HTTPS_MAX_HOST + 20),\n"
+    "               \"buffer do Cyber-Deck menor que a lista de clientes\");\n"
+    "static char *cd_sinkhole_buf(void) {\n"
+    "    static char *buf = NULL;\n"
+    "    if (!buf) buf = heap_caps_malloc(CD_SINKHOLE_BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n"
+    "    if (!buf) glog(\"Sem memoria para o Sinkhole\\n\");\n"
+    "    return buf;\n"
+    "}\n\n"
+) + SINK_FN_OLD
+SINK_CLIENTS_OLD = (
+    "    char clients[SINKHOLE_HTTPS_ACCEPTED_MAX * (SINKHOLE_HTTPS_MAX_HOST + 20)];\n"
+    "    size_t len = sinkhole_https_accepted_clients(clients, sizeof(clients));\n"
+)
+SINK_CLIENTS_NEW = (
+    "    char *clients = cd_sinkhole_buf(); /* Cyber-Deck: fora da pilha */\n"
+    "    if (!clients) return;\n"
+    "    size_t len = sinkhole_https_accepted_clients(clients, CD_SINKHOLE_BUF_SIZE);\n"
+)
+SINK_LIST_OLD = (
+    "    char list[SINKHOLE_INTERCEPT_MAX * (SINKHOLE_MAX_DOMAIN + 1)];\n"
+    "    len = dns_sinkhole_list_intercept(list, sizeof(list));\n"
+)
+SINK_LIST_NEW = (
+    "    char *list = clients; /* Cyber-Deck: mesmo buffer, clientes ja impressos */\n"
+    "    len = dns_sinkhole_list_intercept(list, CD_SINKHOLE_BUF_SIZE);\n"
+)
+SINK_ILIST_OLD = (
+    "            char list[SINKHOLE_INTERCEPT_MAX * (SINKHOLE_MAX_DOMAIN + 1)];\n"
+    "            size_t len = dns_sinkhole_list_intercept(list, sizeof(list));\n"
+)
+SINK_ILIST_NEW = (
+    "            char *list = cd_sinkhole_buf(); /* Cyber-Deck: fora da pilha */\n"
+    "            if (!list) return;\n"
+    "            size_t len = dns_sinkhole_list_intercept(list, CD_SINKHOLE_BUF_SIZE);\n"
+)
+
 EDITS = [
+    (PORTAL, SINK_FN_OLD, SINK_FN_NEW),
+    (PORTAL, SINK_CLIENTS_OLD, SINK_CLIENTS_NEW),
+    (PORTAL, SINK_LIST_OLD, SINK_LIST_NEW),
+    (PORTAL, SINK_ILIST_OLD, SINK_ILIST_NEW),
     ("main/managers/settings_manager.c", COMM_OLD, COMM_NEW),
     ("main/CMakeLists.txt", CMAKE_OLD, CMAKE_NEW),
     ("main/main.c", MAIN_INC_OLD, MAIN_INC_NEW),
@@ -225,7 +276,7 @@ def patch(src_dir, include_dir):
         if _read(path) != text:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-    print("patch_ghost: ok (sair, voltar pelo RST, OTA desligado, cores BGR, SD fora do boot)")
+    print("patch_ghost: ok (sair, voltar pelo RST, OTA desligado, cores BGR, SD fora do boot, Sinkhole fora da pilha)")
 
 
 if __name__ == "__main__":
