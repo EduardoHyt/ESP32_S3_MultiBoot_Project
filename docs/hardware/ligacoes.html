@@ -265,20 +265,25 @@ Todos os GND juntos</pre>
     </article>
 
     <article class="mod">
-      <h3>GPS NEO-M8N</h3>
-      <span class="sub">UART a 9600 baud. Só um fio de dados: o TX do GPS.</span>
+      <h3>GPS u-blox NEO-M8L-01A-81</h3>
+      <span class="sub">Placa azul com antena cerâmica, SMA, micro-USB e bateria de backup. UART a 9600 baud; só um fio de dados: o TXD.</span>
       <table>
         <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v5 mono">5Vin</span>, se o módulo tem regulador (o comum, "3,3–5 V"); senão, saída 3,3 V do regulador</td></tr>
+          <tr><td>VCC</td><td><span class="k-v5 mono">5Vin</span> — a placa tem regulador próprio (o <span class="mono">U3</span>, ao lado do micro-USB)</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
-          <tr><td>TX</td><td><span class="gpio k-gps">GPIO 17</span></td></tr>
-          <tr><td>RX</td><td>não ligar</td></tr>
+          <tr><td>TXD</td><td><span class="gpio k-gps">GPIO 17</span></td></tr>
+          <tr><td>RXD</td><td>não ligar</td></tr>
           <tr><td>PPS</td><td>não ligar</td></tr>
         </tbody>
       </table>
-      <p class="note">Antes de ligar o TX no GPIO 17, meça o TX do GPS contra o GND com ele ligado: não pode passar de 3,3 V.</p>
-      <p class="note">Antena cerâmica virada para o céu. O primeiro fix pode levar alguns minutos; faça o teste perto da janela.</p>
+      <p class="note">A ordem dos 5 pinos, lida no silk da placa: <b>VCC, GND, TXD, RXD, PPS</b>. O <span class="mono">TXD</span> é a saída do GPS — é esse que vai para o GPIO 17. O <span class="mono">RXD</span> fica solto de propósito (o Marauder tentaria mudar o GPS para 115200).</p>
+      <p class="note">Antes de ligar o TXD no GPIO 17, meça-o contra o GND com o módulo ligado: não pode passar de 3,3 V. O regulador da placa é de 3,3 V, então deve dar certo — mas meça.</p>
+      <p class="note"><b>O chip em si trabalha com 2,7 a 3,6 V</b> (resumo u-blox UBX-16000760). Quem aceita os 5 V é o regulador da placa. Por isso não alimente pelo 5Vin e pelo micro-USB ao mesmo tempo.</p>
+      <p class="note"><b>Use o micro-USB antes de soldar.</b> Ligue a placa no PC e abra o u-center da u-blox: dá para ver as sentenças NMEA chegando, conferir a <b>velocidade da porta</b> e testar a antena sem envolver o ESP32. Se o POST do launcher mostrar <span class="mono">GPS NO DATA</span> com a antena no céu por alguns minutos, é aí que se descobre se o módulo não está nos 9600 que o <span class="mono">Serial1.begin</span> do <span class="mono">main.cpp</span> espera.</p>
+      <p class="note"><b>J1, logo acima da SMA</b>, escolhe entre a antena cerâmica de cima e a SMA. Confira esse jumper antes de contar com a antena externa.</p>
+      <p class="note">A bateria redonda no canto da placa guarda almanaque e hora: o <b>primeiro</b> fix pode levar alguns minutos (faça perto da janela), mas os seguintes são rápidos. Antena cerâmica virada para o céu.</p>
+      <p class="note"><b>Sobre o "ADR" deste módulo.</b> O M8L tem sensores inerciais (giroscópio e acelerômetro) para continuar navegando quando o sinal cai, mas isso foi feito para <b>carro</b>: a u-blox o descreve como "3D Automotive Dead Reckoning", que junta GNSS, os sensores e a <b>velocidade vinda do veículo</b> (entrada de wheel-tick). Num aparelho de mão, sem essa entrada e sem fixação rígida, a parte inercial não entra em ação — o módulo vale como um GNSS comum, e é assim que o launcher o usa: lendo NMEA. Em compensação ele pega <b>GPS, GLONASS, BeiDou e Galileo</b> (3 constelações ao mesmo tempo), o que ajuda entre prédios.</p>
     </article>
 
     <article class="mod">

@@ -17,7 +17,7 @@ O launcher (`ota_0`) tem um módulo único, **Geo Exploit / RuView**, com duas t
                                                  │
                      scanHistory() le a raiz e as subpastas de 1o nivel
 
-   GPS NEO-M8N ──UART1──► gpsPoll() ──► TinyGPSPlus ──► gpsCurrentState()
+   GPS NEO-M8L ──UART1──► gpsPoll() ──► TinyGPSPlus ──► gpsCurrentState()
                                                           │
    ┌──────────────── tela Geo (STATE_GEO_RUVIEW) ◄────────┤
    │   [REC/PARAR]  [HIST]  [RADAR]  [MAPA]  [sair]       │

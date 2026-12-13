@@ -70,19 +70,28 @@ struct LiveNet {
 
 // Acrescenta ou atualiza pelo MAC. Ja vista: canal sempre; RSSI, SSID e posicao so se o
 // sinal estiver mais forte. Devolve o indice; -1 = rede nova com a tabela cheia.
+// `gravar` (opcional) sai true quando esta passada traz informacao nova sobre a rede: a 1a vez
+// que ela aparece, ou quando o sinal melhorou (a posicao guardada passa a ser a melhor que temos).
+// Sem isso o log de Wi-Fi repetiria as mesmas redes a cada varredura, ~1,4 MB por hora parado.
+// Com a tabela cheia nao da para acompanhar a rede, entao ela vale como nova.
 inline int live_upsert(LiveNet* t, int* n, int max, const uint8_t mac[6], const char* ssid, int8_t rssi,
-                       uint8_t ch, uint8_t auth, int32_t x17, int32_t y17) {
+                       uint8_t ch, uint8_t auth, int32_t x17, int32_t y17, bool* gravar = nullptr) {
     int i = 0;
     while (i < *n && memcmp(t[i].mac, mac, 6) != 0) i++;
     bool novo = i == *n;
     if (novo) {
-        if (*n >= max) return -1;
+        if (*n >= max) {
+            if (gravar) *gravar = true;
+            return -1;
+        }
         (*n)++;
         memcpy(t[i].mac, mac, 6);
     }
     LiveNet& r = t[i];
     r.ch = ch;
-    if (novo || rssi > r.rssi) {
+    bool melhor = novo || rssi > r.rssi;
+    if (gravar) *gravar = melhor;
+    if (melhor) {
         r.rssi = rssi;
         r.auth = auth;
         r.x17 = x17;

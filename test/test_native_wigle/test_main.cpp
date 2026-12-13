@@ -88,6 +88,30 @@ void test_live_upsert_cheia() {
     TEST_ASSERT_EQUAL_INT32(7, t[1].x17);
 }
 
+void test_live_upsert_diz_quando_vale_gravar() {
+    LiveNet t[2];
+    int n = 0;
+    uint8_t m2[6] = {1, 2, 3, 4, 5, 6}, m3[6] = {9, 9, 9, 9, 9, 9};
+    bool gravar = false;
+
+    live_upsert(t, &n, 2, MAC, "x", -50, 6, 3, 100, 200, &gravar);
+    TEST_ASSERT_TRUE(gravar);  // rede nova: sempre vai para o log
+
+    live_upsert(t, &n, 2, MAC, "x", -65, 6, 3, 900, 900, &gravar);
+    TEST_ASSERT_FALSE(gravar);  // mesma rede, sinal pior: nao repete no log
+
+    live_upsert(t, &n, 2, MAC, "x", -50, 6, 3, 900, 900, &gravar);
+    TEST_ASSERT_FALSE(gravar);  // sinal igual tambem nao
+
+    live_upsert(t, &n, 2, MAC, "x", -40, 6, 3, 300, 400, &gravar);
+    TEST_ASSERT_TRUE(gravar);  // mais forte: posicao melhor, vale gravar
+
+    live_upsert(t, &n, 2, m2, "b", -70, 1, 0, 2, 2, &gravar);
+    TEST_ASSERT_TRUE(gravar);
+    TEST_ASSERT_EQUAL(-1, live_upsert(t, &n, 2, m3, "c", -30, 1, 0, 3, 3, &gravar));
+    TEST_ASSERT_TRUE(gravar);  // tabela cheia: nao da para acompanhar, entao grava
+}
+
 void test_wigle_line_troca_controle() {
     char out[192];
     wigle_line(out, sizeof(out), MAC, "a\r\nb\x7F", 3, "2026-12-10 10:00:00", 6, -50, -23.5, -46.6, 700, 5);
@@ -110,6 +134,7 @@ int main(int, char**) {
     RUN_TEST(test_wigle_line_roundtrip_historico);
     RUN_TEST(test_live_upsert_nova_e_mais_forte);
     RUN_TEST(test_live_upsert_cheia);
+    RUN_TEST(test_live_upsert_diz_quando_vale_gravar);
     RUN_TEST(test_wigle_line_troca_controle);
     RUN_TEST(test_wigle_line_mantem_acento);
     return UNITY_END();

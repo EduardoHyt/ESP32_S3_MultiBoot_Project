@@ -31,7 +31,7 @@
 // Touch XPT2046 no SPI compartilhado (T_CLK 12, T_DIN 11, T_DO 13); igual ao TOUCH_CS do platformio.ini
 #define PIN_TOUCH_CS      2
 
-// --- UART1 (u-blox NEO-M8N GPS) ---
+// --- UART1 (u-blox NEO-M8L-01A-81 GPS) ---
 // So o fio TX do GPS e ligado. Fora do 43/44: sao a UART0 do CH343 (USB "COM"), e o GPS ali
 // atrapalhava a gravacao e o log.
 #define PIN_GPS_RX       17  // Conectar ao TX do GPS

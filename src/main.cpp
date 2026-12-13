@@ -60,7 +60,7 @@ struct HardwareStatus {
 };
 HardwareStatus hwStatus;
 
-// GPS NEO-M8N (UART1)
+// GPS NEO-M8L (UART1)
 TinyGPSPlus gps;
 uint32_t gpsLastSentenceMs = 0;
 void gpsPoll();
@@ -581,7 +581,7 @@ void runHardwareDiagnostics() {
     else snprintf(rfLine, sizeof(rfLine), "[WARN] NRF24 RESPOSTA 0x%02X", aw);
     typeLine(rfLine, rfColor(nrf), 104);
 
-    // 5. Teste UART GPS NEO-M8N: espera uma sentenca NMEA valida (checksum ok).
+    // 5. Teste UART GPS NEO-M8L: espera uma sentenca NMEA valida (checksum ok).
     // Fix de satelite nao e exigido aqui (pode levar minutos a frio).
     uint32_t checksumBefore = gps.passedChecksum();
     uint32_t gpsStart = millis();
@@ -1872,10 +1872,12 @@ bool liveWifiTick(bool fix, int32_t gx, int32_t gy) {
         const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(i);
         if (!ap) continue;
         const char* ssid = (const char*)ap->ssid;
+        bool gravar = true;
         if (live_upsert(liveNets, &liveNetsN, LIVE_MAX_NETS, ap->bssid, ssid, ap->rssi, ap->primary,
-                        (uint8_t)ap->authmode, gx, gy) < 0)
+                        (uint8_t)ap->authmode, gx, gy, &gravar) < 0)
             liveNetsFull = true;
-        if (log) {
+        // So grava o que traz informacao nova: a 1a vez da rede e quando o sinal melhora.
+        if (log && gravar) {
             wigle_line(line, sizeof(line), ap->bssid, ssid, (uint8_t)ap->authmode, t, ap->primary, ap->rssi,
                        gps.location.lat(), gps.location.lng(), gps.altitude.meters(), gps.hdop.hdop() * 5.0);
             wigBytes += strlen(line) + 2;
