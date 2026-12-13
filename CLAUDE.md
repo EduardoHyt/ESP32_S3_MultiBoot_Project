@@ -88,10 +88,11 @@ Roteiro completo, na ordem: `docs/checklist-primeira-ligacao.md`.
 - Cloud Store do Ghost (apps .so pelo `elf_loader`, como Doom/Tetris/GB, e scripts GhostScript, baixados pelo Wi-Fi para `/mnt/ghostesp`): precisa do SD, que o `patch_ghost.py` pula no boot. Decisão (2026-12-12): só depois que o leitor de microSD estiver ligado e testado; aí tirar o "SD init skipped" e conferir se a tela não trava.
 - LED RGB da DevKit nos ataques (adiado em 2026-12-12, para quando o hardware for montado): o LED divide o GPIO 48 com o MID do joystick. Para usá-lo, passar o fio do MID para o GPIO 1 e seguir `docs/superpowers/plans/2026-12-12-led-rgb.md` (design em `docs/superpowers/specs/2026-12-12-led-rgb-design.md`): cada firmware usa o próprio LED e o launcher apaga o LED ao ligar.
 - Ghost ESP no aparelho: SPI compartilhado (tela + SD + CC1101 + NRF24), PN532, botão GPIO 4 e toque longo voltando ao launcher.
+- Achados em aberto da revisão de 2026-12-13 (`docs/revisao-2026-12-13.md`, itens 2 a 8), do mais importante ao menor: o `documenta_o_master_...md` ainda diz ILI9341 + FT6336 e põe o GPIO 17 como CTP_INT (hoje é o GPS: quem montar por ele erra a ligação); o REC parado e religado no mesmo segundo cai em `semhora_0000.csv` apesar da hora válida; o log de Wi-Fi regrava as mesmas redes a cada 5 s (~1,4 MB/h parado); o `ensureSd` nunca volta aos 16 MHz depois de uma troca de cartão; no Bruce o RST segurado manda um Esc antes de reiniciar; números soltos no lugar de `LAND_W`/`LAND_H` no `clearGeoBand` e nos mapas.
 
 ## Git
 
 - Repositório: `EduardoHyt/ESP32_S3_MultiBoot_Project` (privado desde 2026-12-10; antes estava público). Autor dos commits: `EduardoHyt <duhayata@gmail.com>` (já configurado neste repo). O `gh` tem duas contas logadas; confira com `gh auth status` qual está ativa antes de criar PR ou fazer push.
 - O histórico foi reescrito (autor trocado) em 2026-12-02; a cópia original está em `../ESP32_S3_MultiBoot_Project_backup.git`.
-- PRs #1 a #9 já foram mesclados na `main` (#7 tela em pé e joystick; #8 Specs A–F e Ghost v2.2.3-pre4; #9 revisão de 2026-12-12). Crie uma branch nova para cada etapa.
+- PRs #1 a #11 já foram mesclados na `main` (#7 tela em pé e joystick; #8 Specs A–F e Ghost v2.2.3-pre4; #9 revisão de 2026-12-12; #10 joystick no teclado do Bruce; #11 Sinkhole do Ghost fora da pilha). O #12 (nome do binário dos testes e a revisão de 2026-12-13) está aberto. Crie uma branch nova para cada etapa.
 - Commits e push só quando o usuário pedir.
