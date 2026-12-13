@@ -747,7 +747,7 @@ bool ensureSd() {
         }
         SD.end();
         hwStatus.sdCard = false;
-        sdSlow = true;
+        // Sem marcar lento aqui: o cartao pode ter sido trocado, e o novo merece os 16 MHz.
     }
     uint32_t hz = sdSlow ? SD_HZ_SLOW : SD_HZ;
     hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
@@ -755,6 +755,9 @@ bool ensureSd() {
         SD.end();
         hz = SD_HZ_SLOW;
         hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
+        sdSlow = hwStatus.sdCard;  // so este cartao nao aguenta 16 MHz: fica nos 4
+    } else if (!hwStatus.sdCard) {
+        sdSlow = false;  // nem a 4 MHz (sem cartao): a proxima tentativa comeca nos 16
     }
 #ifdef MAP_TIMING
     Serial.printf("[tempo] SD %s a %lu Hz\n", hwStatus.sdCard ? "ok" : "falhou", (unsigned long)hz);
@@ -833,10 +836,16 @@ bool geoOpenFile() {
     if (!SD.exists(GEO_LOG_DIR)) SD.mkdir(GEO_LOG_DIR);
     bool timeOk = gps.date.isValid() && gps.time.isValid() && gps.date.year() >= 2020;
     if (timeOk) {
-        geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
-                         gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
-        // Parar e iniciar o REC no mesmo segundo: nao anexar ao arquivo antigo (cabecalho duplicado).
-        if (SD.exists(geoPath)) timeOk = false;
+        // Parar e religar o REC no mesmo segundo: "_1", "_2"... Sem isso o nome perderia a data
+        // (e anexar ao arquivo antigo duplicaria o cabecalho).
+        bool livre = false;
+        for (uint16_t k = 0; k < 100 && !livre; k++) {
+            geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
+                             gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
+            if (k) geo_log_suffix(geoPath, sizeof(geoPath), k);
+            livre = !SD.exists(geoPath);
+        }
+        timeOk = livre;  // 100 arquivos no mesmo segundo: cai no nome sem hora
     }
     if (!timeOk) {
         for (uint16_t seq = 0; seq < 10000; seq++) {

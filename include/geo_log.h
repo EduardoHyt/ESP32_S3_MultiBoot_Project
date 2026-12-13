@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 
 #define GEO_LOG_DIR "/geo"
@@ -18,6 +19,15 @@ inline void geo_log_filename(char* out, size_t n, bool timeValid, uint16_t Y, ui
         snprintf(out, n, GEO_LOG_DIR "/%04u%02u%02u_%02u%02u%02u.csv", Y, M, D, h, m, s);
     else
         snprintf(out, n, GEO_LOG_DIR "/semhora_%04u.csv", seq);
+}
+
+// Poe "_k" antes do ".csv": parar e religar o REC no mesmo segundo guarda
+// /geo/AAAAMMDD_HHMMSS_1.csv em vez de perder a data do nome. Sem espaco no buffer
+// (precisa caber "_65535.csv"), deixa o nome como esta.
+inline void geo_log_suffix(char* path, size_t n, uint16_t k) {
+    size_t len = strlen(path);
+    if (len < 4 || len + 7 > n) return;
+    snprintf(path + len - 4, n - (len - 4), "_%u.csv", (unsigned)k);
 }
 
 inline void geo_log_line(char* out, size_t n, uint8_t h, uint8_t m, uint8_t s, double lat, double lon,
