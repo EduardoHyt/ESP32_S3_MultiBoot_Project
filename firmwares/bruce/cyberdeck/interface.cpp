@@ -89,7 +89,12 @@ void _setup_gpio() {
     // de memoria interna (Wi-Fi, BLE, DMA, pilhas) ja pede com MALLOC_CAP_INTERNAL/DMA.
     heap_caps_malloc_extmem_enable(128);
 
-    bruceConfigPins.sys_i2c = {(gpio_num_t)CD_I2C_SDA, (gpio_num_t)CD_I2C_SCL};
+    // O sys_i2c e o barramento dos perifericos da propria placa, que o bus_HAL supoe ja
+    // iniciado pelo init dela (o M5.begin() dos M5Stack). Aqui ninguem chama Wire.begin(),
+    // e declarar o 8/18 como sys fazia o userBusOpen() recusar ("sysConfigured") o unico
+    // caminho que de fato chama wire->begin(): o PN532 nunca era encontrado. Esta placa nao
+    // tem periferico de sistema no I2C, entao o sys fica sem pinos e o 8/18 e so o i2c_bus.
+    bruceConfigPins.sys_i2c = {GPIO_NUM_NC, GPIO_NUM_NC};
     bruceConfigPins.i2c_bus = {(gpio_num_t)CD_I2C_SDA, (gpio_num_t)CD_I2C_SCL};
     bruceConfigPins.rfTx = CD_CC1101_GDO0;
     bruceConfigPins.rfRx = CD_CC1101_GDO0;
@@ -174,6 +179,12 @@ void _post_setup_gpio() {
     cdStoreTouchCalibration();
     // De novo: o arquivo de pinos, ja lido aqui, pode ter guardado o GPS no 44 antigo.
     bruceConfigPins.gps_bus = {(gpio_num_t)17, GPIO_NUM_NC};
+    // Pelo mesmo motivo, o I2C e o leitor de RFID. O arquivo pode ter guardado outros pinos
+    // ou outro modulo (RC522, PN532 em SPI), e ai o PN532 do cyberdeck nao e encontrado,
+    // mesmo o launcher achando ele no 0x24 com a mesma fiacao.
+    bruceConfigPins.sys_i2c = {GPIO_NUM_NC, GPIO_NUM_NC};
+    bruceConfigPins.i2c_bus = {(gpio_num_t)CD_I2C_SDA, (gpio_num_t)CD_I2C_SCL};
+    bruceConfigPins.rfidModule = PN532_I2C_MODULE;
     hal_bright_attach(TFT_BL);
     hal_bright_set(TFT_BL, 100);
     // ST7789 desta tela: cores certas sem inversao (o bruceConf.json nao pode ligar a inversao).
