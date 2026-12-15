@@ -152,15 +152,14 @@ a { color: var(--accent); }
   <h2 id="h-power">Energia: faça antes dos módulos</h2>
   <p>A sua placa vem com a ilha <b>IN-OUT</b> aberta: o 5Vin não recebe a energia da USB. Com a ilha fechada (jumper), o 5Vin passa a fornecer 5 V.</p>
   <pre class="mono" style="overflow-x:auto;margin:0">USB → placa (jumper IN-OUT fechado) → pino 5Vin
-      ├── tela (J1 aberto)
       ├── GPS
       └── regulador 3,3 V (1 A ou mais) → CC1101, NRF24, PN532
-Pino 3V3 da placa → SD e IR
+Pino 3V3 da placa → tela (J1 fechado), SD e IR
 Todos os GND juntos</pre>
   <ol class="steps">
     <li><div class="body"><b>Feche o jumper IN-OUT com solda.</b> Placa desligada, USB fora e nada ligado no 5Vin.</div></li>
     <li><div class="body"><b>Meça entre 5Vin e GND.</b> Só a USB ligada.<span class="expect">4,5 a 5,2 V</span><span class="note">Fora dessa faixa: desligue e não ligue nenhum módulo.</span></div></li>
-    <li><div class="body"><b>Passe a tela para o 5Vin.</b> Desligue antes, confirme que o J1 da tela está aberto e tire o fio dela do 3V3.<span class="expect">O menu aparece e o touch responde</span></div></li>
+    <li><div class="body"><b>A tela não entra aqui.</b> O J1 dela foi fechado em 2026-12-14: ela é um módulo de 3,3 V puro e fica no <span class="k-v33 mono">3V3</span> da placa. <b>Nunca</b> ligue o VCC dela no 5Vin — queima o ST7789 e o touch.<span class="note">Um capacitor de 100 µF entre o VCC e o GND da tela ajuda, já que o backlight pesa no 3V3.</span></div></li>
     <li><div class="body"><b>Ligue o regulador sem módulos e meça a saída.</b> Entrada no 5Vin, GND comum.<span class="expect">3,2 a 3,4 V</span></div></li>
     <li><div class="body"><b>Agora os módulos.</b> Um por vez, na ordem de montagem mais abaixo.</div></li>
   </ol>
@@ -177,7 +176,7 @@ Todos os GND juntos</pre>
       <table>
         <thead><tr><th>Pino da tela</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>VCC</td><td><span class="k-v5 mono">5Vin</span>, só depois do jumper e da medição (até lá, <span class="k-v33 mono">3V3</span>)</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> da placa. O J1 foi fechado: <b>nunca</b> no 5Vin</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
           <tr><td>CS</td><td><span class="gpio k-cs">GPIO 10</span> + 10 kΩ para 3V3</td></tr>
           <tr><td>RESET</td><td><span class="gpio k-cs">GPIO 14</span></td></tr>
@@ -376,7 +375,7 @@ Todos os GND juntos</pre>
     <div><b>[FAIL] … NAO RESPONDE</b><span>Nada respondeu no SPI: CS errado, MISO solto ou falta de alimentação.</span></div>
     <div><b>[WARN] … RESPOSTA 0x..</b><span>Algo respondeu, mas não o chip esperado. Geralmente são dois CS trocados ou o MISO do SD preso.</span></div>
     <div><b>[FAIL] GPS NO DATA</b><span>O TX do GPS precisa estar no GPIO 17 e o GPS, com energia no VCC.</span></div>
-    <div><b>Funciona e depois trava</b><span>Queda de tensão quando o NRF24 ou o CC1101 transmitem. Confira os capacitores, o regulador e se a tela está no 5Vin.</span></div>
+    <div><b>Funciona e depois trava</b><span>Queda de tensão quando o NRF24 ou o CC1101 transmitem. Confira os capacitores e o regulador.</span></div>
   </div>
 </section>
 
