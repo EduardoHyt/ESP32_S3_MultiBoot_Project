@@ -71,6 +71,18 @@ FAKE = {
         "    0x00, 0xC0, 0xA0, 0x60\n#elif CONFIG_LV_PREDEFINED_DISPLAY_TTGO\n"
         "\t0x60, 0xA0, 0x00, 0xC0\n#else\n\t0xC0, 0x00, 0x60, 0xA0\n#endif\n    };\n"
     ),
+    "components/esp-idf-pn532/src/pn532_driver_i2c.c": (
+        "void pn532_release_io(pn532_io_handle_t io_handle)\n{\n"
+        "    if (driver_config->owns_i2c_bus && driver_config->bus_handle) {\n"
+        "        esp_err_t r = i2c_del_master_bus(driver_config->bus_handle);\n"
+        "        if (r != ESP_OK) {\n"
+        "            ESP_LOGW(TAG, \"i2c_del_master_bus failed: 0x%x\", (int)r);\n"
+        "        }\n"
+        "        driver_config->bus_handle = NULL;\n"
+        "        driver_config->owns_i2c_bus = false;\n"
+        "    }\n"
+        "}\n"
+    ),
     "main/core/commands/cmd_portal.c": (
         "static void sinkhole_https_print_status(void) {\n"
         "    char last[SINKHOLE_HTTPS_MAX_HOST];\n"
@@ -221,6 +233,20 @@ class PatchGhostTest(unittest.TestCase):
         self.assertEqual(portal.count("CD_SINKHOLE_BUF_SIZE);"), 3)
         self.assertNotIn("sizeof(clients)", portal)
         self.assertNotIn("sizeof(list)", portal)
+
+    def test_nfc_solta_o_barramento_pelo_i2c_shared(self):
+        """A 2a leitura de NFC falhava com "This is not master bus!" e pn532_init failed.
+
+        O pn532_release_io chamava i2c_del_master_bus direto: o barramento sumia, mas o
+        registro do i2c_shared (s_bus_handles[port]) continuava apontando para ele. O init
+        seguinte via o registro cheio, devolvia esse ponteiro velho e o add_device recusava.
+        So o corte de energia curava, porque zera o vetor estatico. Pelo i2c_shared_release_bus
+        o registro e limpo junto com o barramento.
+        """
+        patch_ghost.patch(self.root, INCLUDE)
+        drv = read(self.root, "components/esp-idf-pn532/src/pn532_driver_i2c.c")
+        self.assertIn("i2c_shared_release_bus(driver_config->i2c_port_number)", drv)
+        self.assertNotIn("i2c_del_master_bus(driver_config->bus_handle)", drv)
 
     def test_idempotent(self):
         patch_ghost.patch(self.root, INCLUDE)
