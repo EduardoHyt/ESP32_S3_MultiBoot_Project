@@ -202,12 +202,13 @@ Todos os GND juntos</pre>
         <tbody>
           <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> da placa, se o módulo aceita 3,3 V; módulo com regulador (AMS1117) pode precisar do <span class="k-v5 mono">5Vin</span>. Confira o seu antes</td></tr>
           <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
-          <tr><td>CS</td><td><span class="gpio k-cs">GPIO 5</span> + 10 kΩ para 3V3</td></tr>
-          <tr><td>MOSI</td><td><span class="gpio k-spi">GPIO 11</span></td></tr>
-          <tr><td>SCK</td><td><span class="gpio k-spi">GPIO 12</span></td></tr>
-          <tr><td>MISO</td><td><span class="gpio k-spi">GPIO 13</span></td></tr>
+          <tr><td>CS <span class="sub">(SS, DAT3)</span></td><td><span class="gpio k-cs">GPIO 5</span> + 10 kΩ para 3V3</td></tr>
+          <tr><td>MOSI <span class="sub">(DI, CMD)</span></td><td><span class="gpio k-spi">GPIO 11</span></td></tr>
+          <tr><td>SCK <span class="sub">(CLK, SCLK)</span></td><td><span class="gpio k-spi">GPIO 12</span></td></tr>
+          <tr><td>MISO <span class="sub">(DO, DAT0)</span></td><td><span class="gpio k-spi">GPIO 13</span></td></tr>
         </tbody>
       </table>
+      <p class="note">Os nomes entre parênteses são o mesmo pino com outro rótulo: CMD, DAT0 e DAT3 vêm do modo nativo do cartão, e DI/DO são abreviações. <b>DI é a entrada do módulo</b> (recebe o MOSI, GPIO 11) e <b>DO é a saída</b> (vai no MISO, GPIO 13). Trocar esses dois é o erro mais comum, e o sintoma é o cartão não responder ao primeiro comando: <span class="mono">Card Failed! cmd: 0x00</span>.</p>
       <p class="note"><b>Atenção:</b> módulos com conversor de nível (chip 74LVC125) costumam não soltar o MISO. O sintoma é CC1101 e NRF24 falharem no diagnóstico só quando o SD está ligado. Nesse caso, troque por um módulo SD sem conversor, ligado em 3,3 V.</p>
     </article>
 
