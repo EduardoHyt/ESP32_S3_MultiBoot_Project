@@ -175,11 +175,55 @@ class MainTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.p)
 
-    def roda(self, rc, *args):
+    def roda(self, rc, *args, tabela=None):
         with mock.patch.object(ff, "GRAVADOS", self.copias), \
              mock.patch.object(ff, "find_esptool", return_value=["esptool"]), \
+             mock.patch.object(ff, "ler_tabela", return_value=tabela) as self.leu, \
              mock.patch.object(ff, "gravar", return_value=rc) as g:
             return ff.main(["--port", "COM9"] + list(args)), g
+
+    @staticmethod
+    def tabela_bin(parts):
+        """Tabela binaria como a da flash, a partir de {label: (offset, size)}."""
+        out = b""
+        for label, (off, size) in parts.items():
+            out += b"\xaa\x50" + struct.pack("<BBII", 0, 0x10, off, size) + label.encode().ljust(16, b"\0") + b"\0" * 4
+        return out + b"\xff" * 32
+
+    def test_tabela_igual_grava(self):
+        with open(os.path.join(ff.ROOT, "partitions.csv"), encoding="utf-8") as f:
+            parts = ff.parse_partitions(f.read())
+        rc, g = self.roda(0, "--bruce", self.bin, tabela=self.tabela_bin(parts))
+        self.assertEqual(rc, 0)
+        g.assert_called_once()
+
+    def test_tabela_antiga_nao_grava(self):
+        with open(os.path.join(ff.ROOT, "partitions.csv"), encoding="utf-8") as f:
+            parts = ff.parse_partitions(f.read())
+        parts["app1"] = (0x190000, 0x380000)  # Bruce com outro tamanho
+        with mock.patch.object(ff, "gravar") as nao_chamar:
+            with self.assertRaises(SystemExit) as ctx:
+                self.roda(0, "--bruce", self.bin, tabela=self.tabela_bin(parts))
+            nao_chamar.assert_not_called()
+        self.assertIn("app1", str(ctx.exception))
+
+    def test_tabela_diferente_em_outra_particao_nao_impede(self):
+        with open(os.path.join(ff.ROOT, "partitions.csv"), encoding="utf-8") as f:
+            parts = ff.parse_partitions(f.read())
+        parts["app3"] = (0x9D0000, 0x100000)
+        rc, _ = self.roda(0, "--launcher", self.bin, tabela=self.tabela_bin(parts))
+        self.assertEqual(rc, 0)
+
+    def test_sem_conferir_e_manual_nao_leem_a_placa(self):
+        self.roda(0, "--bruce", self.bin, "--sem-conferir")
+        self.leu.assert_not_called()
+        self.roda(0, "--bruce", self.bin, "--manual")
+        self.leu.assert_not_called()
+
+    def test_leitura_falhou_grava_com_aviso(self):
+        rc, g = self.roda(0, "--bruce", self.bin, tabela=None)
+        self.assertEqual(rc, 0)
+        g.assert_called_once()
 
     def test_sucesso_copia(self):
         rc, g = self.roda(0, "--launcher", self.bin)
