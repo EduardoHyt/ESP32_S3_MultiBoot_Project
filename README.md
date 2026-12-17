@@ -5,7 +5,7 @@ Projeto completo para **VS Code + PlatformIO** com launcher estilo Matrix que li
 ## Estrutura da Pasta
 - `platformio.ini`: Configuração do ESP32-S3 N16R8 (16MB Flash / 8MB OPI PSRAM) e pinagem `TFT_eSPI`.
 - `partitions.csv`: Mapa de memória dos 16MB de Flash: Launcher em `app0` (`ota_0`), Bruce em `app1` (`ota_1`, 4,25 MB), GhostESP em `app2` (`ota_2`, 4 MB), Marauder em `app3` (`ota_3`, 2,5 MB), `app4` (`ota_4`, 2,75 MB) livre e, no fim, `nvs` (configurações), `spiffs` (Bruce) e `marauder` (Marauder). Vindo de uma tabela anterior a 2026-12-10, apague a área final uma vez: `esptool --chip esp32s3 erase-region 0xF10000 0xF0000`. Ao mudar a tabela, regrave o launcher (grava a tabela) e depois os firmwares com `tools/flash_firmwares.py`, pois os endereços dos apps mudam.
-- `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532), touch XPT2046 no SPI, UART (GPS NEO-M8N) e IR.
+- `include/pinout_config.h`: Pinagem unificada do SPI compartilhado (TFT, MicroSD, CC1101, NRF24), I2C (PN532), touch XPT2046 no SPI, UART (GPS NEO-M8L) e IR.
 - `include/xpt2046.h` + `include/touch_logic.h`: Driver do touch resistivo XPT2046 (pela TFT_eSPI) e a lógica de calibração.
 - `include/launcher_exit.h` + `include/exit_logic.h`: Botão "sair" reutilizável (para colar nos firmwares).
 - `include/gps_logic.h`: Estado do GPS (`SEM DADOS` / `BUSCANDO SATS` / `FIX OK`) e linha de status da tela Geo.
@@ -55,7 +55,7 @@ Guia de bancada com cada fio, a ordem de montagem e o diagnóstico esperado: `do
 - Não há senha: ao ligar, ou ao voltar de um firmware pelo "sair", o aparelho entra **direto no menu**. O diagnóstico (POST) não roda sozinho: toque no **título "ESP32-S3 MULTI-BOOT"** (canto superior esquerdo do menu) para executá-lo. Se o touch não responder, o menu mostra um aviso em vermelho.
 - Para usar num firmware: copie `exit_logic.h` e `launcher_exit.h` e chame `launcher_exit_draw(callbackDeDesenho)` e `launcher_exit_check(x, y)` a cada toque.
 
-## GPS básico (NEO-M8N)
+## GPS básico (NEO-M8L-01A-81)
 - Só o TX do módulo é ligado, no GPIO 17 (UART1, 9600 baud), e é lido continuamente pelo `TinyGPSPlus` em todas as telas.
 - No POST aparece `[OK] GPS NMEA` se chegou uma sentença válida em até 1,5 s e `[FAIL] GPS NO DATA` se não chegou (verifique fiação e alimentação). O fix de satélite não é exigido no POST.
 - A tela Geo mostra estado, satélites, hora UTC e lat/lon, atualizados a cada ~1 s. Para conseguir fix, teste perto de uma janela ou ao ar livre.

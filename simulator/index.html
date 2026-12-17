@@ -70,7 +70,7 @@ function startBoot() {
     {t: '[OK]   PN532 NFC/RFID (I2C)', c: '#00ff41'},
     {t: '[OK]   CC1101 SUB-GHZ RF', c: '#00ff41'},
     {t: '[OK]   NRF24L01+PA+LNA 2.4G', c: '#00ff41'},
-    {t: '[OK]   UBLOX NEO-M8N GPS', c: '#00ff41'},
+    {t: '[OK]   UBLOX NEO-M8L GPS', c: '#00ff41'},
     {t: '> BOOTING MULTI-BOOT MATRIX UI...', c: '#00e5ff'}
   ];
   let idx = 0;
@@ -170,7 +170,7 @@ function drawGeo() {
 
   ctx.textAlign = 'left'; ctx.fillStyle = '#00ff41'; ctx.font = '10px monospace';
   ctx.fillText('GEO EXPLOIT // RUVIEW RADAR', 8, 14);
-  ctx.fillText('GPS: NEO-M8N ACTIVE | SD MAP READY', 8, 28);
+  ctx.fillText('GPS: NEO-M8L ACTIVE | SD MAP READY', 8, 28);
 
   // Barra inferior igual ao aparelho: REC, HIST, RADAR e "sair" (EXIT_BTN_X=272, 44x18)
   ctx.textAlign = 'center';

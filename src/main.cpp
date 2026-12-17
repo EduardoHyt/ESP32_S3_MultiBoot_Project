@@ -60,7 +60,7 @@ struct HardwareStatus {
 };
 HardwareStatus hwStatus;
 
-// GPS NEO-M8N (UART1)
+// GPS NEO-M8L (UART1)
 TinyGPSPlus gps;
 uint32_t gpsLastSentenceMs = 0;
 void gpsPoll();
@@ -581,7 +581,7 @@ void runHardwareDiagnostics() {
     else snprintf(rfLine, sizeof(rfLine), "[WARN] NRF24 RESPOSTA 0x%02X", aw);
     typeLine(rfLine, rfColor(nrf), 104);
 
-    // 5. Teste UART GPS NEO-M8N: espera uma sentenca NMEA valida (checksum ok).
+    // 5. Teste UART GPS NEO-M8L: espera uma sentenca NMEA valida (checksum ok).
     // Fix de satelite nao e exigido aqui (pode levar minutos a frio).
     uint32_t checksumBefore = gps.passedChecksum();
     uint32_t gpsStart = millis();
@@ -747,7 +747,7 @@ bool ensureSd() {
         }
         SD.end();
         hwStatus.sdCard = false;
-        sdSlow = true;
+        // Sem marcar lento aqui: o cartao pode ter sido trocado, e o novo merece os 16 MHz.
     }
     uint32_t hz = sdSlow ? SD_HZ_SLOW : SD_HZ;
     hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
@@ -755,6 +755,9 @@ bool ensureSd() {
         SD.end();
         hz = SD_HZ_SLOW;
         hwStatus.sdCard = SD.begin(PIN_SD_CS, spiBus(), hz);
+        sdSlow = hwStatus.sdCard;  // so este cartao nao aguenta 16 MHz: fica nos 4
+    } else if (!hwStatus.sdCard) {
+        sdSlow = false;  // nem a 4 MHz (sem cartao): a proxima tentativa comeca nos 16
     }
 #ifdef MAP_TIMING
     Serial.printf("[tempo] SD %s a %lu Hz\n", hwStatus.sdCard ? "ok" : "falhou", (unsigned long)hz);
@@ -833,10 +836,16 @@ bool geoOpenFile() {
     if (!SD.exists(GEO_LOG_DIR)) SD.mkdir(GEO_LOG_DIR);
     bool timeOk = gps.date.isValid() && gps.time.isValid() && gps.date.year() >= 2020;
     if (timeOk) {
-        geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
-                         gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
-        // Parar e iniciar o REC no mesmo segundo: nao anexar ao arquivo antigo (cabecalho duplicado).
-        if (SD.exists(geoPath)) timeOk = false;
+        // Parar e religar o REC no mesmo segundo: "_1", "_2"... Sem isso o nome perderia a data
+        // (e anexar ao arquivo antigo duplicaria o cabecalho).
+        bool livre = false;
+        for (uint16_t k = 0; k < 100 && !livre; k++) {
+            geo_log_filename(geoPath, sizeof(geoPath), true, gps.date.year(), gps.date.month(),
+                             gps.date.day(), gps.time.hour(), gps.time.minute(), gps.time.second(), 0);
+            if (k) geo_log_suffix(geoPath, sizeof(geoPath), k);
+            livre = !SD.exists(geoPath);
+        }
+        timeOk = livre;  // 100 arquivos no mesmo segundo: cai no nome sem hora
     }
     if (!timeOk) {
         for (uint16_t seq = 0; seq < 10000; seq++) {
@@ -1863,10 +1872,12 @@ bool liveWifiTick(bool fix, int32_t gx, int32_t gy) {
         const wifi_ap_record_t* ap = (const wifi_ap_record_t*)WiFi.getScanInfoByIndex(i);
         if (!ap) continue;
         const char* ssid = (const char*)ap->ssid;
+        bool gravar = true;
         if (live_upsert(liveNets, &liveNetsN, LIVE_MAX_NETS, ap->bssid, ssid, ap->rssi, ap->primary,
-                        (uint8_t)ap->authmode, gx, gy) < 0)
+                        (uint8_t)ap->authmode, gx, gy, &gravar) < 0)
             liveNetsFull = true;
-        if (log) {
+        // So grava o que traz informacao nova: a 1a vez da rede e quando o sinal melhora.
+        if (log && gravar) {
             wigle_line(line, sizeof(line), ap->bssid, ssid, (uint8_t)ap->authmode, t, ap->primary, ap->rssi,
                        gps.location.lat(), gps.location.lng(), gps.altitude.meters(), gps.hdop.hdop() * 5.0);
             wigBytes += strlen(line) + 2;

@@ -11,6 +11,10 @@ Uso:
 
 Cada arquivo gravado com sucesso fica em firmwares/bin/gravados (as 3 ultimas versoes).
 
+Antes de gravar, le a tabela de particoes da placa e confere com o partitions.csv: se o endereco
+ou o tamanho de uma particao escolhida for diferente, nao grava (grave o launcher pelo PlatformIO
+primeiro). --sem-conferir pula essa conferencia; com --manual ela nao e feita.
+
 Aceita imagem "merged" (bootloader+particoes+app num arquivo so): extrai o app sozinho.
 Recusa arquivo que nao e imagem ESP, que e de outro chip, ou maior que a particao.
 """
@@ -108,6 +112,47 @@ def check_image(data, part_size):
         raise ValueError("imagem (%d bytes) maior que a particao (%d bytes)" % (len(data), part_size))
 
 
+TABELA_OFFSET, TABELA_TAMANHO = 0x8000, 0xC00
+
+
+def parse_table_bin(data):
+    """Tabela de particoes binaria (como esta na flash) -> {label: (offset, size)}."""
+    parts = {}
+    for i in range(0, len(data) - 31, 32):
+        entry = data[i:i + 32]
+        if entry[:2] != b"\xaa\x50":
+            break
+        off, size = struct.unpack_from("<II", entry, 4)
+        label = entry[12:28].split(b"\0", 1)[0].decode("ascii", "replace")
+        parts[label] = (off, size)
+    return parts
+
+
+def diferencas_tabela(parts, placa, labels):
+    """Linhas descrevendo as particoes de 'labels' que a placa nao tem como no partitions.csv."""
+    difs = []
+    for label in labels:
+        if placa.get(label) != parts[label]:
+            tem = "0x%X, %d bytes" % placa[label] if label in placa else "nao existe"
+            difs.append("%s: partitions.csv 0x%X, %d bytes; na placa %s"
+                        % ((label,) + parts[label] + (tem,)))
+    return difs
+
+
+def ler_tabela(base, rodar=subprocess.call):
+    """Le a tabela de particoes da placa com o esptool. None = nao conseguiu ler."""
+    with tempfile.TemporaryDirectory(prefix="multiboot_tab_") as d:
+        saida = os.path.join(d, "tabela.bin")
+        try:
+            rc = rodar(base + ["read_flash", "0x%X" % TABELA_OFFSET, "0x%X" % TABELA_TAMANHO, saida])
+            if rc != 0:
+                return None
+            with open(saida, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
+
 def build_write_args(parts, files):
     """files = {'bruce': caminho, ...} -> ['0x190000', caminho, ...] na ordem das particoes."""
     args = []
@@ -195,6 +240,8 @@ def main(argv=None):
     ap.add_argument("--manual", action="store_true", help="a placa nao entra sozinha em gravacao (BOOT + RST)")
     ap.add_argument("--partitions", default=os.path.join(ROOT, "partitions.csv"))
     ap.add_argument("--dry-run", action="store_true", help="so confere e mostra o comando")
+    ap.add_argument("--sem-conferir", action="store_true",
+                    help="nao le a tabela de particoes da placa antes de gravar")
     a = ap.parse_args(argv)
 
     with open(a.partitions, encoding="utf-8") as f:
@@ -231,12 +278,26 @@ def main(argv=None):
             files[name] = out
             apps[name] = app
 
-        cmd = find_esptool() if not a.dry_run else ["esptool"]
-        cmd += ["--chip", "esp32s3", "--port", a.port, "--baud", a.baud, "write_flash"]
-        cmd += build_write_args(parts, files)
+        base = find_esptool() if not a.dry_run else ["esptool"]
+        base += ["--chip", "esp32s3", "--port", a.port, "--baud", a.baud]
+        cmd = base + ["write_flash"] + build_write_args(parts, files)
         print(" ".join(cmd))
         if a.dry_run:
             return 0
+        # A placa pode estar com uma tabela antiga: o esptool gravaria "com sucesso" num
+        # endereco que o bootloader dela nao usa.
+        if not a.sem_conferir and not a.manual:
+            tabela = ler_tabela(base)
+            if tabela is None:
+                print("aviso: nao foi possivel ler a tabela de particoes da placa; gravando sem conferir")
+            else:
+                difs = diferencas_tabela(parts, parse_table_bin(tabela),
+                                         [label for name, label in SLOTS if name in files])
+                if difs:
+                    raise SystemExit("A tabela de particoes da placa e diferente do partitions.csv:\n  "
+                                     + "\n  ".join(difs)
+                                     + "\nGrave o launcher pelo PlatformIO primeiro (pio run -t upload): ele grava"
+                                       " a tabela nova.\nNada foi gravado.")
         rc = gravar(cmd, a.manual, esperar_enter if sys.stdin and sys.stdin.isatty() else None)
         if rc == 0:
             agora = datetime.datetime.now()

@@ -165,7 +165,28 @@ SINK_ILIST_NEW = (
     "            size_t len = dns_sinkhole_list_intercept(list, CD_SINKHOLE_BUF_SIZE);\n"
 )
 
+# A 2a leitura de NFC falhava sempre: "This is not master bus!" e pn532_init failed (so o
+# corte de energia curava). O pn532_release_io apaga o barramento com i2c_del_master_bus
+# direto, mas o registro do i2c_shared (s_bus_handles[port]) fica apontando para ele; o
+# init seguinte ve o registro cheio e devolve esse ponteiro velho, que o add_device recusa.
+# O i2c_shared_release_bus apaga o barramento e limpa o registro junto.
+PN532_DRV = "components/esp-idf-pn532/src/pn532_driver_i2c.c"
+PN532_BUS_OLD = (
+    "        esp_err_t r = i2c_del_master_bus(driver_config->bus_handle);\n"
+    "        if (r != ESP_OK) {\n"
+    '            ESP_LOGW(TAG, "i2c_del_master_bus failed: 0x%x", (int)r);\n'
+    "        }\n"
+)
+PN532_BUS_NEW = (
+    "        /* Cyber-Deck: pelo i2c_shared, que limpa o registro do barramento junto. */\n"
+    "        esp_err_t r = i2c_shared_release_bus(driver_config->i2c_port_number);\n"
+    "        if (r != ESP_OK) {\n"
+    '            ESP_LOGW(TAG, "i2c_shared_release_bus failed: 0x%x", (int)r);\n'
+    "        }\n"
+)
+
 EDITS = [
+    (PN532_DRV, PN532_BUS_OLD, PN532_BUS_NEW),
     (PORTAL, SINK_FN_OLD, SINK_FN_NEW),
     (PORTAL, SINK_CLIENTS_OLD, SINK_CLIENTS_NEW),
     (PORTAL, SINK_LIST_OLD, SINK_LIST_NEW),
@@ -194,7 +215,13 @@ VIEW_GUARD_NEW = (
     "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_USE_JOYSTICK)"
     " /* Cyber-Deck: RST = voltar */"
 )
-VIEW_REQUIRED = "options_screen.c"  # o menu de Wi-Fi/opcoes, conferido no aparelho
+# Telas que precisam do voltar (Ghost v2.2.3-pre4). Todas sao obrigatorias: se o Ghost mudar
+# o "#if" de uma delas, o patch falha em vez de deixar o voltar sumir so naquela tela.
+VIEW_REQUIRED = [
+    "app_gallery_screen.c", "badble_view.c", "badusb_view.c", "cloud_store_screen.c",
+    "keyboard_screen.c", "lora_view.c", "main_menu_screen.c", "nfc_view.c",
+    "nrf24_analyzer_view.c", "number_pad_screen.c", "options_screen.c", "sd_browser_screen.c",
+]
 
 
 def _patch_view(text):
@@ -246,15 +273,16 @@ def patch(src_dir, include_dir):
             raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {first!r}")
         texts[rel] = result
     views = os.path.join(src_dir, VIEWS_DIR)
-    if not os.path.isfile(os.path.join(views, VIEW_REQUIRED)):
-        raise SystemExit(f"patch_ghost: arquivo nao encontrado: {VIEWS_DIR}/{VIEW_REQUIRED}")
+    for name in VIEW_REQUIRED:
+        if not os.path.isfile(os.path.join(views, name)):
+            raise SystemExit(f"patch_ghost: arquivo nao encontrado: {VIEWS_DIR}/{name}")
     for name in sorted(os.listdir(views)):
         if not name.endswith(".c"):
             continue
         rel = f"{VIEWS_DIR}/{name}"
         text = texts.get(rel) or _read(os.path.join(src_dir, rel))
         new, n = _patch_view(text)
-        if name == VIEW_REQUIRED and n == 0 and VIEW_GUARD_NEW not in text:
+        if name in VIEW_REQUIRED and n == 0 and VIEW_GUARD_NEW not in text:
             raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {VIEW_GUARD_OLD!r}")
         if n:
             texts[rel] = new
@@ -276,7 +304,8 @@ def patch(src_dir, include_dir):
         if _read(path) != text:
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
-    print("patch_ghost: ok (sair, voltar pelo RST, OTA desligado, cores BGR, SD fora do boot, Sinkhole fora da pilha)")
+    print("patch_ghost: ok (sair, voltar pelo RST, OTA desligado, cores BGR, SD fora do boot,"
+          " Sinkhole fora da pilha, barramento do NFC solto pelo i2c_shared)")
 
 
 if __name__ == "__main__":

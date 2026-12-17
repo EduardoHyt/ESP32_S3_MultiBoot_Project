@@ -57,7 +57,7 @@ OVERRIDE = """
   #undef I2C_SCL
   #define I2C_SDA 8
   #define I2C_SCL 18
-  // GPS NEO-M8N: no Marauder, GPS_TX e o TX do modulo (a entrada da placa). GPS_RX sem ligacao:
+  // GPS NEO-M8L: no Marauder, GPS_TX e o TX do modulo (a entrada da placa). GPS_RX sem ligacao:
   // assim o Marauder nao muda a velocidade do GPS para 115200 (o launcher le a 9600).
   #undef GPS_TX
   #undef GPS_RX

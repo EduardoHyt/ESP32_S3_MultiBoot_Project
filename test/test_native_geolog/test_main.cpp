@@ -17,6 +17,22 @@ void test_filename_without_time() {
     TEST_ASSERT_EQUAL_STRING("/geo/semhora_0007.csv", b);
 }
 
+void test_sufixo_mantem_a_data_no_nome() {
+    char b[40];
+    geo_log_filename(b, sizeof(b), true, 2026, 11, 30, 14, 32, 5, 0);
+    geo_log_suffix(b, sizeof(b), 1);
+    TEST_ASSERT_EQUAL_STRING("/geo/20261130_143205_1.csv", b);
+    geo_log_filename(b, sizeof(b), true, 2026, 11, 30, 14, 32, 5, 0);
+    geo_log_suffix(b, sizeof(b), 12);
+    TEST_ASSERT_EQUAL_STRING("/geo/20261130_143205_12.csv", b);
+}
+
+void test_sufixo_nao_estoura_o_buffer() {
+    char b[26] = "/geo/20261130_143205.csv";  // sem espaco para o sufixo: fica como esta
+    geo_log_suffix(b, sizeof(b), 1);
+    TEST_ASSERT_EQUAL_STRING("/geo/20261130_143205.csv", b);
+}
+
 void test_log_line() {
     char b[96];
     geo_log_line(b, sizeof(b), 14, 32, 5, -23.55052, -46.633308, 760.04, 8, 1.23);
@@ -81,6 +97,8 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_filename_with_time);
     RUN_TEST(test_filename_without_time);
+    RUN_TEST(test_sufixo_mantem_a_data_no_nome);
+    RUN_TEST(test_sufixo_nao_estoura_o_buffer);
     RUN_TEST(test_log_line);
     RUN_TEST(test_header_matches_history_signature);
     RUN_TEST(test_distance_same_point_is_zero);
