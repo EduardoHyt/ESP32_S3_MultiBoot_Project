@@ -215,7 +215,13 @@ VIEW_GUARD_NEW = (
     "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R) || defined(CONFIG_USE_JOYSTICK)"
     " /* Cyber-Deck: RST = voltar */"
 )
-VIEW_REQUIRED = "options_screen.c"  # o menu de Wi-Fi/opcoes, conferido no aparelho
+# Telas que precisam do voltar (Ghost v2.2.3-pre4). Todas sao obrigatorias: se o Ghost mudar
+# o "#if" de uma delas, o patch falha em vez de deixar o voltar sumir so naquela tela.
+VIEW_REQUIRED = [
+    "app_gallery_screen.c", "badble_view.c", "badusb_view.c", "cloud_store_screen.c",
+    "keyboard_screen.c", "lora_view.c", "main_menu_screen.c", "nfc_view.c",
+    "nrf24_analyzer_view.c", "number_pad_screen.c", "options_screen.c", "sd_browser_screen.c",
+]
 
 
 def _patch_view(text):
@@ -267,15 +273,16 @@ def patch(src_dir, include_dir):
             raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {first!r}")
         texts[rel] = result
     views = os.path.join(src_dir, VIEWS_DIR)
-    if not os.path.isfile(os.path.join(views, VIEW_REQUIRED)):
-        raise SystemExit(f"patch_ghost: arquivo nao encontrado: {VIEWS_DIR}/{VIEW_REQUIRED}")
+    for name in VIEW_REQUIRED:
+        if not os.path.isfile(os.path.join(views, name)):
+            raise SystemExit(f"patch_ghost: arquivo nao encontrado: {VIEWS_DIR}/{name}")
     for name in sorted(os.listdir(views)):
         if not name.endswith(".c"):
             continue
         rel = f"{VIEWS_DIR}/{name}"
         text = texts.get(rel) or _read(os.path.join(src_dir, rel))
         new, n = _patch_view(text)
-        if name == VIEW_REQUIRED and n == 0 and VIEW_GUARD_NEW not in text:
+        if name in VIEW_REQUIRED and n == 0 and VIEW_GUARD_NEW not in text:
             raise SystemExit(f"patch_ghost: ancora nao encontrada em {rel}: {VIEW_GUARD_OLD!r}")
         if n:
             texts[rel] = new

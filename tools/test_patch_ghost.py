@@ -15,6 +15,13 @@ import patch_ghost  # noqa: E402
 
 INCLUDE = os.path.join(PROJ, "include")
 
+# Tela minima com o bloco do botao de sair (as outras 11 telas obrigatorias)
+FAKE_VIEW = (
+    "#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n"
+    "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON) {\n"
+    "#endif\n"
+)
+
 # Trechos literais do Ghost v2.2.2 (commit 98d92efb), so o necessario para as ancoras.
 FAKE = {
     "main/managers/views/options_screen.c": (
@@ -110,6 +117,10 @@ def read(root, rel):
 
 def snapshot(root):
     return {rel: read(root, rel) for rel in FAKE}
+
+
+for _nome in patch_ghost.VIEW_REQUIRED:
+    FAKE.setdefault("main/managers/views/" + _nome, FAKE_VIEW)
 
 
 class PatchGhostTest(unittest.TestCase):
@@ -211,6 +222,18 @@ class PatchGhostTest(unittest.TestCase):
                       "    } else if (event->type == INPUT_TYPE_EXIT_BUTTON)", src)
         # o bloco que so e do encoder continua igual
         self.assertIn("#if defined(CONFIG_USE_ENCODER) || defined(CONFIG_IS_ATOMS3R)\n    encoder_only();", src)
+
+    def test_views_all_required_patched(self):
+        """Todas as telas da lista recebem o voltar; mudou uma, o patch falha (nao some calado)."""
+        patch_ghost.patch(self.root, INCLUDE)
+        for name in patch_ghost.VIEW_REQUIRED:
+            self.assertIn("CONFIG_USE_JOYSTICK", read(self.root, "main/managers/views/" + name), name)
+        path = os.path.join(self.root, "main", "managers", "views", "keyboard_screen.c")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("#if defined(CONFIG_USE_ENCODER)||defined(CONFIG_IS_ATOMS3R)\n")  # reformatado
+        with self.assertRaises(SystemExit) as ctx:
+            patch_ghost.patch(self.root, INCLUDE)
+        self.assertIn("keyboard_screen.c", str(ctx.exception))
 
     def test_views_missing_anchor_fails(self):
         path = os.path.join(self.root, "main", "managers", "views", "options_screen.c")

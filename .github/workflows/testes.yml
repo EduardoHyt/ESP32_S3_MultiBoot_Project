@@ -21,8 +21,12 @@ jobs:
       - run: pip install platformio -r tools/mapa/requirements.txt
       - name: Testes da logica
         run: pio test -e native
+      - name: Sintaxe dos scripts Python
+        run: python -m compileall -q tools firmwares
       - name: Testes do Python
         working-directory: tools
         run: python -m unittest discover -p "test_*.py"
+      - name: Patches sobre o codigo real dos firmwares
+        run: bash tools/conferir_patches.sh
       - name: Compilar o launcher
         run: pio run -e esp32-s3-devkitc-1
