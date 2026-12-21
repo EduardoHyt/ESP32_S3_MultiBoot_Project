@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="2900" height="2560" viewBox="0 0 2900 2560" font-family="Segoe UI, Arial, sans-serif">
-<rect width="2900" height="2560" fill="#ffffff"/>
-<rect x="20" y="20" width="2860" height="2520" fill="none" stroke="#1a1a1a" stroke-width="3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="2900" height="2960" viewBox="0 0 2900 2960" font-family="Segoe UI, Arial, sans-serif">
+<rect width="2900" height="2960" fill="#ffffff"/>
+<rect x="20" y="20" width="2860" height="2920" fill="none" stroke="#1a1a1a" stroke-width="3"/>
 <text x="60" y="70" font-size="40" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">CYBER-DECK ESP32-S3 · DIAGRAMA DE LIGAÇÕES</text>
 <text x="60" y="112" font-size="21" text-anchor="start" font-weight="500" fill="#555" dominant-baseline="middle">Esquema lógico: os pinos da placa estão agrupados por módulo, não na ordem física da barra (essa está em docs/hardware/ligacoes.html).</text>
 <path d="M60,160 L110,160" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
@@ -86,11 +86,11 @@
 <text x="300" y="1514" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">JY50 · só chaves</text>
 <text x="300" y="1542" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">sem alimentação</text>
 <rect x="200" y="1890" width="420" height="160" rx="14" fill="#ffffff" stroke="#1a1a1a" stroke-width="3.5"/>
-<text x="330" y="1930" font-size="28" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">REGULADOR 3,3 V</text>
-<text x="330" y="1964" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">1 A ou mais</text>
+<text x="330" y="1930" font-size="28" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">LM2596 STEP-DOWN</text>
+<text x="330" y="1964" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">ajuste: 3,3 V</text>
 <rect x="1090" y="2170" width="300" height="100" rx="14" fill="#ffffff" stroke="#1a1a1a" stroke-width="3.5"/>
-<text x="1240.0" y="2200" font-size="28" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">POWER BANK</text>
-<text x="1240.0" y="2234" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">uma porta USB por vez</text>
+<text x="1240.0" y="2200" font-size="28" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">USB DO PC</text>
+<text x="1240.0" y="2234" font-size="20" text-anchor="middle" font-weight="500" fill="#444" dominant-baseline="middle">só para gravar · chave desligada</text>
 <path d="M1040,380 L960,380 L960,220 L1840,220 L1840,380 L1900,380" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M1040,380 L960,380 L960,220 L1840,220 L1840,380 L1900,380" fill="none" stroke="#e02424" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M1040,430 L900,430" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
@@ -950,11 +950,11 @@
 <circle cx="620" cy="1780" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/>
 <text x="602" y="1780" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">SET</text>
 <circle cx="620" cy="1930" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/>
-<text x="602" y="1930" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">IN</text>
+<text x="602" y="1930" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">IN+</text>
 <circle cx="620" cy="1970" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/>
-<text x="602" y="1970" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">GND</text>
+<text x="602" y="1970" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">IN− e OUT−</text>
 <circle cx="620" cy="2010" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/>
-<text x="602" y="2010" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT</text>
+<text x="602" y="2010" font-size="19" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT+</text>
 <line x1="620" y1="680" x2="660" y2="680" stroke="#999" stroke-width="4" stroke-dasharray="6 5"/>
 <path d="M653,673 L667,687 M653,687 L667,673" stroke="#c0392b" stroke-width="4"/>
 <text x="674" y="680" font-size="18" text-anchor="start" font-weight="500" fill="#888" font-style="italic" dominant-baseline="middle"></text>
@@ -978,15 +978,66 @@
 <text x="950" y="2112" font-size="20" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">GND COMUM</text>
 <text x="2000" y="2210" font-size="21" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">3,3 V DO REGULADOR (separado do 3V3 da placa)</text>
 <line x1="2000" y1="2196" x2="2000" y2="2182" stroke="#1a1a1a" stroke-width="2.5"/>
-<line x1="40" y1="2320" x2="2860" y2="2320" stroke="#1a1a1a" stroke-width="2.5"/>
-<text x="60" y="2355" font-size="24" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">NOTAS</text>
-<text x="60" y="2395" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• R1–R4 (10 kΩ) de cada CS para 3V3: GPIO 10 (tela), 5 (SD), 6 (CC1101), 7 (NRF24).</text>
-<text x="60" y="2429" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• CC1101, NRF24 e PN532 só no regulador de 3,3 V; nunca no 5Vin.</text>
-<text x="60" y="2463" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Não una a saída do regulador ao 3V3 da placa: só o GND é comum.</text>
-<text x="60" y="2497" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Tela, módulo microSD e IR no 3V3 da placa · GPS no 5Vin (tem regulador próprio).</text>
-<text x="1460" y="2395" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• C1, C2 (100 µF 16 V) colados no VCC/GND do CC1101 e do NRF24 · C5 (10–100 µF) colado no módulo microSD.</text>
-<text x="1460" y="2429" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Joystick: RST no GPIO 4 = voltar; segurado ~1 s nos firmwares = launcher.</text>
-<text x="1460" y="2497" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• C3 (100 µF entre 3V3 e GND) já está soldado: acabou com o brownout do BLE.</text>
-<text x="1460" y="2463" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Pinos 35–37 (PSRAM), 0, 3, 45 e 46 (boot): nunca usar.</text>
-<text x="2840" y="2510" font-size="18" text-anchor="end" font-weight="600" fill="#666" dominant-baseline="middle">Atualizado em 2026-12-21 · pinos de include/pinout_config.h</text>
+<line x1="40" y1="2350" x2="2860" y2="2350" stroke="#1a1a1a" stroke-width="2.5"/>
+<text x="60" y="2386" font-size="26" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">ALIMENTAÇÃO PELA BATERIA</text>
+<path d="M330,2470 L460,2470" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M330,2470 L460,2470" fill="none" stroke="#8e44ad" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M330,2550 L460,2550" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M330,2550 L460,2550" fill="none" stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M800,2470 L860,2470" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M800,2470 L860,2470" fill="none" stroke="#8e44ad" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M940,2470 L1020,2470" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M940,2470 L1020,2470" fill="none" stroke="#8e44ad" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M800,2550 L1020,2550" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M800,2550 L1020,2550" fill="none" stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1360,2470 L1440,2470" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1360,2470 L1440,2470" fill="none" stroke="#f28c00" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1360,2550 L1440,2550" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1360,2550 L1440,2550" fill="none" stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="70" y="2420" width="240" height="160" rx="20" fill="#2f6f4e" stroke="#1a1a1a" stroke-width="3.5"/>
+<rect x="310" y="2475" width="16" height="50" rx="4" fill="#bbb" stroke="#1a1a1a" stroke-width="2.5"/>
+<text x="190" y="2478" font-size="22" text-anchor="middle" font-weight="800" fill="#fff" dominant-baseline="middle">BATERIA 18650</text>
+<text x="190" y="2512" font-size="18" text-anchor="middle" font-weight="600" fill="#d8efe2" dominant-baseline="middle">3,0 a 4,2 V</text>
+<text x="345" y="2454" font-size="22" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">+</text>
+<text x="345" y="2532" font-size="22" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">−</text>
+<rect x="460" y="2400" width="340" height="220" rx="14" fill="#ffffff" stroke="#1a1a1a" stroke-width="3.5"/>
+<text x="630.0" y="2434" font-size="24" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">TP4056 com proteção</text>
+<text x="630.0" y="2590" font-size="18" text-anchor="middle" font-weight="600" fill="#444" dominant-baseline="middle">carrega pela USB-C dele</text>
+<circle cx="460" cy="2470" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="476" y="2470" font-size="18" text-anchor="start" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">B+</text>
+<circle cx="460" cy="2550" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="476" y="2550" font-size="18" text-anchor="start" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">B−</text>
+<circle cx="800" cy="2470" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="784" y="2470" font-size="18" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT+</text>
+<circle cx="800" cy="2550" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="784" y="2550" font-size="18" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT−</text>
+<circle cx="868" cy="2470" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="3"/>
+<circle cx="932" cy="2470" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="3"/>
+<line x1="873" y1="2466" x2="926" y2="2440" stroke="#1a1a1a" stroke-width="4" stroke-linecap="round"/>
+<text x="900" y="2414" font-size="18" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">CHAVE</text>
+<text x="900" y="2500" font-size="15" text-anchor="middle" font-weight="600" fill="#555" dominant-baseline="middle">liga/desliga</text>
+<rect x="1020" y="2400" width="340" height="220" rx="14" fill="#ffffff" stroke="#1a1a1a" stroke-width="3.5"/>
+<text x="1190.0" y="2434" font-size="24" text-anchor="middle" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">MT3608 elevador</text>
+<text x="1190.0" y="2590" font-size="18" text-anchor="middle" font-weight="600" fill="#444" dominant-baseline="middle">ajuste: 5,0 V</text>
+<circle cx="1020" cy="2470" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="1036" y="2470" font-size="18" text-anchor="start" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">IN+</text>
+<circle cx="1020" cy="2550" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="1036" y="2550" font-size="18" text-anchor="start" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">IN−</text>
+<circle cx="1360" cy="2470" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="1344" y="2470" font-size="18" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT+</text>
+<circle cx="1360" cy="2550" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="2.5"/><text x="1344" y="2550" font-size="18" text-anchor="end" font-weight="700" fill="#1a1a1a" dominant-baseline="middle">OUT−</text>
+<path d="M1440,2470 L1450,2458 L1502,2458 L1502,2482 L1450,2482 Z" fill="#f28c00" stroke="#2b2b2b" stroke-width="2"/><text x="1476.0" y="2471" font-size="15" text-anchor="middle" font-weight="800" fill="#fff" dominant-baseline="middle">5Vin</text>
+<path d="M1440,2550 L1450,2538 L1502,2538 L1502,2562 L1450,2562 Z" fill="#1a1a1a" stroke="#2b2b2b" stroke-width="2"/><text x="1476.0" y="2551" font-size="15" text-anchor="middle" font-weight="800" fill="#fff" dominant-baseline="middle">GND</text>
+<text x="1520" y="2470" font-size="17" text-anchor="start" font-weight="600" fill="#444" dominant-baseline="middle">placa, GPS e o IN+ do LM2596</text>
+<text x="1520" y="2550" font-size="17" text-anchor="start" font-weight="600" fill="#444" dominant-baseline="middle">GND comum</text>
+<text x="1880" y="2410" font-size="24" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">COMO LIGAR</text>
+<text x="1880" y="2448" font-size="20" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">1. Sem nada na saída, ajuste o MT3608 em 5,0 V (meça OUT+ e OUT−).</text>
+<text x="1880" y="2486" font-size="20" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">2. Ligue o MT3608 no 5Vin e ajuste o LM2596 em 3,3 V antes dos rádios.</text>
+<text x="1880" y="2524" font-size="20" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">3. Chave desligada sempre que o USB "COM" da placa estiver no PC.</text>
+<text x="1880" y="2562" font-size="20" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">4. Carregar pela USB-C do TP4056 com o aparelho ligado funciona.</text>
+<text x="1880" y="2600" font-size="20" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">5. O OUT+ do LM2596 nunca vai no 3V3 da placa: só o GND é comum.</text>
+<line x1="40" y1="2720" x2="2860" y2="2720" stroke="#1a1a1a" stroke-width="2.5"/>
+<text x="60" y="2755" font-size="24" text-anchor="start" font-weight="800" fill="#1a1a1a" dominant-baseline="middle">NOTAS</text>
+<text x="60" y="2795" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• R1–R4 (10 kΩ) de cada CS para 3V3: GPIO 10 (tela), 5 (SD), 6 (CC1101), 7 (NRF24).</text>
+<text x="60" y="2829" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• CC1101, NRF24 e PN532 só no regulador de 3,3 V; nunca no 5Vin.</text>
+<text x="60" y="2863" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Não una a saída do regulador ao 3V3 da placa: só o GND é comum.</text>
+<text x="60" y="2897" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Tela, módulo microSD e IR no 3V3 da placa · GPS no 5Vin (tem regulador próprio).</text>
+<text x="1460" y="2795" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• C1, C2 (100 µF 16 V) colados no VCC/GND do CC1101 e do NRF24 · C5 (10–100 µF) colado no módulo microSD.</text>
+<text x="1460" y="2829" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Joystick: RST no GPIO 4 = voltar; segurado ~1 s nos firmwares = launcher.</text>
+<text x="1460" y="2897" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• C3 (100 µF entre 3V3 e GND) já está soldado: acabou com o brownout do BLE.</text>
+<text x="1460" y="2863" font-size="21" text-anchor="start" font-weight="500" fill="#222" dominant-baseline="middle">• Pinos 35–37 (PSRAM), 0, 3, 45 e 46 (boot): nunca usar.</text>
+<text x="2840" y="2910" font-size="18" text-anchor="end" font-weight="600" fill="#666" dominant-baseline="middle">Atualizado em 2026-12-21 · pinos de include/pinout_config.h</text>
 </svg>

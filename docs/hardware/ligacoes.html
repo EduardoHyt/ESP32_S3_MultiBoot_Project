@@ -137,8 +137,8 @@ a { color: var(--accent); }
   <h2 id="h-diagram">Diagrama de ligações</h2>
   <p class="note">Todos os fios de uma vez. Os pinos da placa aparecem agrupados por módulo, não na ordem física da barra (a ordem real está logo abaixo). Toque na imagem para abrir em tamanho cheio.</p>
   <a class="diagram" href="diagrama-ligacoes.svg" target="_blank" rel="noopener">
-    <img src="diagrama-ligacoes.svg" width="2900" height="2560" loading="lazy"
-         alt="Diagrama de ligações do Cyber-Deck: ESP32-S3 no centro; à direita a tela ST7789, módulo microSD avulso (CS no GPIO 5, o resto no barramento SPI 11/12/13; o soquete da tela fica sem uso), CC1101 e NRF24; à esquerda GPS no GPIO 17, PN532 no I2C 8/18, kit IR 38/39, joystick 40/41/42/47/48 com RST e botão sair no GPIO 4, e o regulador de 3,3 V dos rádios.">
+    <img src="diagrama-ligacoes.svg" width="2900" height="2960" loading="lazy"
+         alt="Diagrama de ligações do Cyber-Deck: ESP32-S3 no centro; à direita a tela ST7789, módulo microSD avulso (CS no GPIO 5, o resto no barramento SPI 11/12/13; o soquete da tela fica sem uso), CC1101 e NRF24; à esquerda GPS no GPIO 17, PN532 no I2C 8/18, kit IR 38/39, joystick 40/41/42/47/48 com RST e botão sair no GPIO 4, o LM2596 de 3,3 V dos rádios e, embaixo, a alimentação pela bateria 18650 (TP4056, chave e MT3608 em 5 V).">
   </a>
 </section>
 
@@ -162,16 +162,18 @@ a { color: var(--accent); }
 <section aria-labelledby="h-power">
   <h2 id="h-power">Energia: faça antes dos módulos</h2>
   <p>A sua placa vem com a ilha <b>IN-OUT</b> aberta: o 5Vin não recebe a energia da USB. Com a ilha fechada (jumper), o 5Vin passa a fornecer 5 V.</p>
-  <pre class="mono" style="overflow-x:auto;margin:0">USB → placa (jumper IN-OUT fechado) → pino 5Vin
-      ├── GPS
-      └── regulador 3,3 V (1 A ou mais) → CC1101, NRF24, PN532
-Pino 3V3 da placa → tela (J1 fechado), SD e IR
-Todos os GND juntos</pre>
+  <p><b>Fonte (2026-12-21):</b> bateria 18650 → TP4056 com proteção (carrega pela USB-C dele) → chave liga/desliga → MT3608, que sobe para 5,0 V. O LM2596 sozinho não serve na bateria: ele só abaixa a tensão, e a 18650 vai de 4,2 V a 3,0 V.</p>
+  <pre class="mono" style="overflow-x:auto;margin:0">18650 → TP4056 (OUT+/OUT−) → chave → MT3608 (5,0 V) → pino 5Vin
+      ├── placa e GPS
+      └── LM2596 (3,3 V) → CC1101, NRF24, PN532
+Pino 3V3 da placa → tela (J1 fechado), microSD e IR
+Todos os GND juntos (B−, OUT− do TP4056, IN−/OUT− do MT3608 e do LM2596)</pre>
   <ol class="steps">
     <li><div class="body"><b>Feche o jumper IN-OUT com solda.</b> Placa desligada, USB fora e nada ligado no 5Vin.</div></li>
-    <li><div class="body"><b>Meça entre 5Vin e GND.</b> Só a USB ligada.<span class="expect">4,5 a 5,2 V</span><span class="note">Fora dessa faixa: desligue e não ligue nenhum módulo.</span></div></li>
+    <li><div class="body"><b>Ajuste o MT3608 sozinho.</b> Bateria no TP4056, chave ligada e nada na saída do MT3608. Gire o trimpot e meça entre OUT+ e OUT−.<span class="expect">5,0 V</span><span class="note">Só depois ligue o OUT+ no 5Vin e o OUT− no GND.</span></div></li>
+    <li><div class="body"><b>Chave desligada para gravar.</b> Com o jumper IN-OUT fechado, o cabo na USB "COM" põe os 5 V do PC no mesmo 5Vin do MT3608. Desligue a chave sempre que o cabo da placa estiver no PC.</div></li>
     <li><div class="body"><b>A tela não entra aqui.</b> O J1 dela foi fechado em 2026-12-14: ela é um módulo de 3,3 V puro e fica no <span class="k-v33 mono">3V3</span> da placa. <b>Nunca</b> ligue o VCC dela no 5Vin — queima o ST7789 e o touch.<span class="note">Um capacitor de 100 µF entre o VCC e o GND da tela ajuda, já que o backlight pesa no 3V3.</span></div></li>
-    <li><div class="body"><b>Ligue o regulador sem módulos e meça a saída.</b> Entrada no 5Vin, GND comum.<span class="expect">3,2 a 3,4 V</span></div></li>
+    <li><div class="body"><b>Ajuste o LM2596 sem módulos.</b> IN+ no 5Vin, IN− no GND; gire o trimpot (várias voltas; anti-horário costuma baixar) e meça OUT+ contra OUT−.<span class="expect">3,3 V</span><span class="note">Meça de novo com os rádios transmitindo: abaixo de 3,1 V, o rádio "funciona e depois trava".</span></div></li>
     <li><div class="body"><b>Agora os módulos.</b> Um por vez, na ordem de montagem mais abaixo.</div></li>
   </ol>
   <p class="note">Não una a saída do regulador ao pino 3V3 da placa: são duas fontes separadas, só o GND é comum. O capacitor já soldado na placa continua lá.</p>
