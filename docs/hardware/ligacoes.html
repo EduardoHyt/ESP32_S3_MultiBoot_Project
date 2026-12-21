@@ -66,6 +66,8 @@ code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
 
 /* Header da DevKitC-1 */
 .board-wrap { overflow-x: auto; }
+.diagram { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.diagram img { display: block; width: 100%; height: auto; }
 .board { min-width: 560px; display: grid; grid-template-columns: 1fr auto 1fr; gap: 0 10px; align-items: stretch; }
 .board .col { display: flex; flex-direction: column; gap: 3px; }
 .pcb { width: 130px; border: 2px solid var(--mask); border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 10px 6px; font-family: var(--font-mono); font-size: 0.7rem; color: var(--mask); text-align: center; }
@@ -131,6 +133,15 @@ a { color: var(--accent); }
   </ul>
 </div>
 
+<section aria-labelledby="h-diagram">
+  <h2 id="h-diagram">Diagrama de ligações</h2>
+  <p class="note">Todos os fios de uma vez. Os pinos da placa aparecem agrupados por módulo, não na ordem física da barra (a ordem real está logo abaixo). Toque na imagem para abrir em tamanho cheio.</p>
+  <a class="diagram" href="diagrama-ligacoes.svg" target="_blank" rel="noopener">
+    <img src="diagrama-ligacoes.svg" width="2900" height="2560" loading="lazy"
+         alt="Diagrama de ligações do Cyber-Deck: ESP32-S3 no centro; à direita a tela ST7789, módulo microSD avulso (CS no GPIO 5, o resto no barramento SPI 11/12/13; o soquete da tela fica sem uso), CC1101 e NRF24; à esquerda GPS no GPIO 17, PN532 no I2C 8/18, kit IR 38/39, joystick 40/41/42/47/48 com RST e botão sair no GPIO 4, e o regulador de 3,3 V dos rádios.">
+  </a>
+</section>
+
 <section aria-labelledby="h-board">
   <h2 id="h-board">Onde fica cada pino na DevKitC-1</h2>
   <p class="note">Vista de cima, com a antena para cima e as portas USB para baixo. A ordem é a da DevKitC-1 oficial; em placas clone, confira a serigrafia ao lado de cada pino.</p>
@@ -195,23 +206,22 @@ Todos os GND juntos</pre>
     </article>
 
     <article class="mod">
-      <h3>Leitor de cartão da própria tela (SPI)</h3>
+      <h3>Módulo microSD avulso (SPI)</h3>
       <span class="sub">Cartão de 64 GB em FAT32. Divide o SPI com a tela e os rádios.</span>
-      <p class="note"><b>Montagem escolhida (2026-12-16):</b> o soquete de cartão que já vem soldado atrás da tela, e <b>não</b> um módulo de SD avulso. O soquete é de SD grande, então o microSD entra num adaptador. Ele já recebe 3,3 V e GND pela própria placa da tela (conferido com multímetro), e por isso <b>não precisa de fio de alimentação nem de GND</b>.</p>
-      <p class="note">Os quatro sinais saem de furos sem barra de pinos na borda de baixo da placa, marcados, da esquerda para a direita, <span class="mono">SD_SCK</span>, <span class="mono">SD_MISO</span>, <span class="mono">SD_MOSI</span> e <span class="mono">SD_CS</span>. Como SCK, MOSI e MISO são o mesmo barramento da tela, só o <span class="mono">SD_CS</span> precisa de um fio novo até a placa; os outros três pegam carona no borne em que o fio da tela já chega. <b>Não emende no meio do fio</b> — prenda os dois no mesmo borne, e deixe os fios novos curtos (o SPI da tela roda a 40 MHz).</p>
+      <p class="note"><b>Montagem escolhida (2026-12-21):</b> um módulo microSD avulso. O soquete de cartão que vem atrás da tela fica <b>sem uso</b>: sem cartão e sem fio nos furos <span class="mono">SD_SCK</span>, <span class="mono">SD_MISO</span>, <span class="mono">SD_MOSI</span> e <span class="mono">SD_CS</span>. Dois leitores no mesmo barramento atrapalham o MISO, e o sintoma é intermitente: o POST acha o cartão e o acesso seguinte diz <span class="mono">SEM CARTAO SD</span>.</p>
       <table>
-        <thead><tr><th>Furo na tela</th><th>Liga em</th></tr></thead>
+        <thead><tr><th>Pino do módulo</th><th>Liga em</th></tr></thead>
         <tbody>
-          <tr><td>SD_SCK</td><td><span class="gpio k-spi">GPIO 12</span>, no mesmo borne do SCK da tela</td></tr>
-          <tr><td>SD_MISO</td><td><span class="gpio k-spi">GPIO 13</span>, no mesmo borne do SDO (MISO) da tela</td></tr>
-          <tr><td>SD_MOSI</td><td><span class="gpio k-spi">GPIO 11</span>, no mesmo borne do SDI (MOSI) da tela</td></tr>
-          <tr><td>SD_CS</td><td><span class="gpio k-cs">GPIO 5</span> + 10 kΩ para 3V3 (único fio exclusivo do cartão)</td></tr>
-          <tr><td>alimentação</td><td>já vem da própria tela; <b>não puxe fio</b> de 3V3 nem de GND</td></tr>
+          <tr><td>VCC</td><td><span class="k-v33 mono">3V3</span> da placa (módulo de 3,3 V, sem conversor de nível) + capacitor de 10 a 100 µF colado entre o VCC e o GND do módulo</td></tr>
+          <tr><td>GND</td><td><span class="k-gnd mono">GND</span></td></tr>
+          <tr><td>SCK (CLK)</td><td><span class="gpio k-spi">GPIO 12</span> (junto com o SCK da tela)</td></tr>
+          <tr><td>MISO (DO, DAT0)</td><td><span class="gpio k-spi">GPIO 13</span> (junto com o SDO da tela)</td></tr>
+          <tr><td>MOSI (DI, CMD)</td><td><span class="gpio k-spi">GPIO 11</span> (junto com o SDI da tela)</td></tr>
+          <tr><td>CS (DAT3)</td><td><span class="gpio k-cs">GPIO 5</span> + 10 kΩ para 3V3</td></tr>
         </tbody>
       </table>
-      <p class="note"><b>Um leitor de cada vez.</b> Antes de ligar, tire o módulo de SD avulso por completo, os fios de dados inclusive, não só o CS. Dois soquetes no mesmo barramento atrapalham o MISO e o sintoma é intermitente: o POST acha o cartão e o acesso seguinte diz <span class="mono">SEM CARTAO SD</span>.</p>
-      <p class="note"><b>Se for usar um módulo avulso</b> em vez do soquete da tela: VCC no <span class="k-v33 mono">3V3</span> da placa quando o módulo aceita 3,3 V (módulo com regulador AMS1117 pode precisar do <span class="k-v5 mono">5Vin</span>), GND no <span class="k-gnd mono">GND</span>, e os mesmos quatro sinais. Os nomes entre parênteses são o mesmo pino com outro rótulo: CMD, DAT0 e DAT3 vêm do modo nativo do cartão, e DI/DO são abreviações. <b>DI é a entrada do módulo</b> (recebe o MOSI, GPIO 11) e <b>DO é a saída</b> (vai no MISO, GPIO 13). Trocar esses dois é o erro mais comum, e o sintoma é o cartão não responder ao primeiro comando: <span class="mono">Card Failed! cmd: 0x00</span>.</p>
-      <p class="note"><b>Atenção:</b> módulos avulsos com conversor de nível (chip 74LVC125) costumam não soltar o MISO. O sintoma é CC1101 e NRF24 falharem no diagnóstico só quando o SD está ligado. Nesse caso, troque por um módulo SD sem conversor, ligado em 3,3 V.</p>
+      <p class="note">Os nomes entre parênteses são o mesmo pino com outro rótulo: CMD, DAT0 e DAT3 vêm do modo nativo do cartão, e DI/DO são abreviações. <b>DI é a entrada do módulo</b> (recebe o MOSI, GPIO 11) e <b>DO é a saída</b> (vai no MISO, GPIO 13). Trocar esses dois é o erro mais comum, e o sintoma é o cartão não responder ao primeiro comando: <span class="mono">Card Failed! cmd: 0x00</span>. Fios curtos: o SPI da tela roda a 40 MHz.</p>
+      <p class="note"><b>Atenção:</b> módulos com regulador AMS1117 e conversor de nível (chip 74LVC125) pedem o <span class="k-v5 mono">5Vin</span> e costumam não soltar o MISO. O sintoma é CC1101 e NRF24 falharem no diagnóstico só quando o SD está ligado. Prefira um módulo sem conversor, ligado em 3,3 V.</p>
     </article>
 
     <article class="mod">
@@ -343,6 +353,7 @@ Todos os GND juntos</pre>
         <tbody>
           <tr><td>4× 10 kΩ</td><td>de cada CS para 3V3: <span class="gpio k-cs">10</span> tela, <span class="gpio k-cs">5</span> SD, <span class="gpio k-cs">6</span> CC1101, <span class="gpio k-cs">7</span> NRF24. Mantêm os chips calados durante o boot</td></tr>
           <tr><td>2× 100 µF 16 V</td><td>entre VCC e GND, colados nos pinos do NRF24 e do CC1101. Perna longa (+) no VCC; a faixa (−) no GND</td></tr>
+          <tr><td>1× 10 a 100 µF</td><td>entre VCC e GND, colado nos pinos do módulo microSD: segura o 3V3 nos picos de corrente do cartão ao gravar. Perna longa (+) no VCC</td></tr>
         </tbody>
       </table>
     </article>
